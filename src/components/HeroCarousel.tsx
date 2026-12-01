@@ -29,6 +29,7 @@ import {
   getOrderStageMeta,
 } from '../utils/commerce';
 import { ProductImageWithFallback, ResponsiveBannerImage } from './CategoryIcon';
+import { WhatsAppStepsBannerSlide } from './WhatsAppStepsBannerSlide';
 
 interface HeroCarouselProps {
   banners?: PromoBanner[];
@@ -50,6 +51,8 @@ interface HeroCarouselProps {
   onSelectProduct?: (product: Product) => void;
   onAddToCart?: (product: Product) => void;
   onApplyCoupon?: (code: string) => void;
+  cartCount?: number;
+  onOpenCartOrWhatsApp?: () => void;
   latestActiveOrder?: Order;
 }
 
@@ -72,6 +75,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
   onSelectProduct,
   onAddToCart,
   onApplyCoupon,
+  cartCount = 0,
+  onOpenCartOrWhatsApp,
   latestActiveOrder,
 }) => {
   const logistics = getLogisticsSettings(settings);
@@ -97,11 +102,11 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
 
   useEffect(() => {
     if (isPaused || totalSlides <= 1) return;
-    const timer = window.setInterval(() => {
+    const timer = window.setTimeout(() => {
       setActiveSlide((prev) => (prev + 1) % totalSlides);
-    }, 5200);
-    return () => window.clearInterval(timer);
-  }, [isPaused, totalSlides]);
+    }, 5500);
+    return () => window.clearTimeout(timer);
+  }, [isPaused, totalSlides, safeSlideIndex]);
 
   const scrollToCatalog = () => {
     document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' });
@@ -919,21 +924,71 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
             </div>
           )}
 
-          {/* Carousel Pagination Dots */}
-          <div className="py-2 sm:py-2.5 bg-white border-t border-zinc-100 flex items-center justify-center gap-2">
-            {effectiveBanners.map((b, idx) => (
+          {/* THEME 5: whatsapp_steps (3-Step Zero-Cost WhatsApp List Guide) */}
+          {currentBanner.theme === 'whatsapp_steps' && (
+            <WhatsAppStepsBannerSlide
+              banner={currentBanner}
+              cartCount={cartCount}
+              hasSliderArrows={totalSlides > 1}
+              onPrimaryAction={() => {
+                if (currentBanner.linkedCategoryId) {
+                  onSelectCategory(currentBanner.linkedCategoryId);
+                } else {
+                  onSelectOffers();
+                }
+                scrollToCatalog();
+              }}
+              onSecondaryAction={() => {
+                if (onOpenCartOrWhatsApp) {
+                  onOpenCartOrWhatsApp();
+                } else {
+                  onOpenQuickOrderModal();
+                }
+              }}
+            />
+          )}
+
+          {/* Carousel Pagination Dots (+ Compact Mobile Controls) */}
+          <div className="py-2 sm:py-2.5 px-3 bg-white border-t border-zinc-100 flex items-center justify-center gap-3">
+            {totalSlides > 1 && (
               <button
-                key={b.id}
                 type="button"
-                onClick={() => setActiveSlide(idx)}
-                aria-label={`Ir para banner ${idx + 1}: ${b.title}`}
-                className={`h-2 rounded-full transition-all cursor-pointer ${
-                  safeSlideIndex === idx
-                    ? 'w-6 bg-[#E3262E]'
-                    : 'w-2 bg-zinc-300 hover:bg-zinc-400'
-                }`}
-              />
-            ))}
+                onClick={() =>
+                  setActiveSlide((prev) => (prev - 1 + totalSlides) % totalSlides)
+                }
+                aria-label="Banner anterior no celular"
+                className="sm:hidden w-7 h-7 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-[#FFBE00] text-zinc-800 flex items-center justify-center cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+
+            <div className="flex items-center justify-center gap-2">
+              {effectiveBanners.map((b, idx) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setActiveSlide(idx)}
+                  aria-label={`Ir para banner ${idx + 1}: ${b.title}`}
+                  className={`h-2 rounded-full transition-all cursor-pointer ${
+                    safeSlideIndex === idx
+                      ? 'w-6 bg-[#E3262E]'
+                      : 'w-2 bg-zinc-300 hover:bg-zinc-400'
+                  }`}
+                />
+              ))}
+            </div>
+
+            {totalSlides > 1 && (
+              <button
+                type="button"
+                onClick={() => setActiveSlide((prev) => (prev + 1) % totalSlides)}
+                aria-label="Próximo banner no celular"
+                className="sm:hidden w-7 h-7 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-[#FFBE00] text-zinc-800 flex items-center justify-center cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       )}

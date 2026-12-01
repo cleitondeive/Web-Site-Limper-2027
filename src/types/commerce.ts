@@ -294,7 +294,13 @@ export type BannerThemeType =
   | 'yellow_red'
   | 'dark_gold'
   | 'crimson_wine'
-  | 'logistics_fleet';
+  | 'logistics_fleet'
+  | 'whatsapp_steps';
+
+export interface BannerGuideStep {
+  title: string;
+  description: string;
+}
 
 export interface PromoBanner {
   id: string;
@@ -303,6 +309,10 @@ export interface PromoBanner {
   title: string;
   subtitle: string;
   ctaText: string;
+  secondaryCtaText?: string;
+  highlightNote?: string;
+  repeatInBottomSlider?: boolean;
+  steps?: BannerGuideStep[];
   theme: BannerThemeType;
   imageUrl: string;
   linkedCategoryId?: string;

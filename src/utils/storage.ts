@@ -289,7 +289,11 @@ export const storageService = {
       const logisticsBanner = INITIAL_BANNERS.find(
         (b) => b.id === 'banner-hero-logistica'
       );
+      const whatsappStepsBanner = INITIAL_BANNERS.find(
+        (b) => b.id === 'banner-hero-whatsapp-steps'
+      );
       const seedFlag = 'limper_mt_logistics_banner_seeded_v1';
+      const whatsappSeedFlag = 'limper_mt_whatsapp_steps_banner_seeded_v1';
       let nextBanners = loaded;
       let changed = false;
 
@@ -304,6 +308,26 @@ export const storageService = {
           nextBanners = [
             nextBanners[0],
             logisticsBanner,
+            ...nextBanners.slice(1),
+          ]
+            .filter(Boolean)
+            .map((b, idx) => ({ ...b, order: idx + 1 }));
+          changed = true;
+        }
+      }
+
+      if (!window.localStorage.getItem(whatsappSeedFlag)) {
+        window.localStorage.setItem(whatsappSeedFlag, '1');
+        if (
+          whatsappStepsBanner &&
+          !nextBanners.some(
+            (b) =>
+              b.id === 'banner-hero-whatsapp-steps' || b.theme === 'whatsapp_steps'
+          )
+        ) {
+          nextBanners = [
+            nextBanners[0],
+            whatsappStepsBanner,
             ...nextBanners.slice(1),
           ]
             .filter(Boolean)

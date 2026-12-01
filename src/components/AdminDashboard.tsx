@@ -68,6 +68,7 @@ import {
   AdminUser,
   BackupReminderStyle,
   BackupScheduleConfig,
+  BannerGuideStep,
   BannerSlotType,
   BannerThemeType,
   Category,
@@ -168,6 +169,7 @@ import {
   ProductImageWithFallback,
   ResponsiveBannerImage,
 } from './CategoryIcon';
+import { DEFAULT_WHATSAPP_STEPS } from './WhatsAppStepsBannerSlide';
 import { AdminCommandPalette } from './AdminCommandPalette';
 import { AdminSalesSummary } from './AdminSalesSummary';
 import { AdminSecurityTab } from './AdminSecurityTab';
@@ -575,6 +577,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [bannerTitle, setBannerTitle] = useState('');
   const [bannerSubtitle, setBannerSubtitle] = useState('');
   const [bannerCtaText, setBannerCtaText] = useState('Aproveitar Ofertas');
+  const [bannerSecondaryCtaText, setBannerSecondaryCtaText] = useState('');
+  const [bannerHighlightNote, setBannerHighlightNote] = useState('');
+  const [bannerRepeatInBottomSlider, setBannerRepeatInBottomSlider] = useState(false);
+  const [bannerSteps, setBannerSteps] = useState<BannerGuideStep[]>(DEFAULT_WHATSAPP_STEPS);
   const [bannerTheme, setBannerTheme] = useState<BannerThemeType>('yellow_red');
   const [bannerImage, setBannerImage] = useState(GENERATED_IMAGES.prodLavanderia);
   const [bannerImageUploadStatus, setBannerImageUploadStatus] = useState<string | null>(null);
@@ -2103,6 +2109,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setBannerTitle('');
     setBannerSubtitle('');
     setBannerCtaText('Aproveitar Ofertas');
+    setBannerSecondaryCtaText('');
+    setBannerHighlightNote('');
+    setBannerRepeatInBottomSlider(false);
+    setBannerSteps(DEFAULT_WHATSAPP_STEPS.map((s) => ({ ...s })));
     setBannerTheme('yellow_red');
     setBannerImage(GENERATED_IMAGES.prodLavanderia);
     setBannerImageUploadStatus(null);
@@ -2126,6 +2136,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setBannerTitle(banner.title);
     setBannerSubtitle(banner.subtitle);
     setBannerCtaText(banner.ctaText);
+    setBannerSecondaryCtaText(banner.secondaryCtaText || '');
+    setBannerHighlightNote(banner.highlightNote || '');
+    setBannerRepeatInBottomSlider(Boolean(banner.repeatInBottomSlider));
+    setBannerSteps(
+      banner.steps && banner.steps.length >= 3
+        ? banner.steps.slice(0, 3).map((s) => ({ ...s }))
+        : DEFAULT_WHATSAPP_STEPS.map((s, idx) => ({
+            title: banner.steps?.[idx]?.title || s.title,
+            description: banner.steps?.[idx]?.description || s.description,
+          }))
+    );
     setBannerTheme(banner.theme);
     setBannerImage(banner.imageUrl);
     setBannerImageUploadStatus(null);
@@ -2169,6 +2190,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
+    const normalizedSteps =
+      bannerTheme === 'whatsapp_steps'
+        ? bannerSteps.slice(0, 3).map((s, idx) => ({
+            title: s.title.trim() || DEFAULT_WHATSAPP_STEPS[idx].title,
+            description:
+              s.description.trim() || DEFAULT_WHATSAPP_STEPS[idx].description,
+          }))
+        : undefined;
+
     if (editingBanner) {
       const updated = banners.map((b) =>
         b.id === editingBanner.id
@@ -2179,6 +2209,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               title: bannerTitle.trim(),
               subtitle: bannerSubtitle.trim(),
               ctaText: bannerCtaText.trim() || 'Ver Ofertas',
+              secondaryCtaText: bannerSecondaryCtaText.trim() || undefined,
+              highlightNote: bannerHighlightNote.trim() || undefined,
+              repeatInBottomSlider:
+                bannerSlot === 'hero_carousel' ? bannerRepeatInBottomSlider : false,
+              steps: normalizedSteps,
               theme: bannerTheme,
               imageUrl: bannerImage.trim() || GENERATED_IMAGES.prodLavanderia,
               linkedCategoryId: bannerCategoryId || undefined,
@@ -2198,6 +2233,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           bannerSubtitle.trim() ||
           'Ofertas exclusivas na linha de limpeza profissional Quimiprol.',
         ctaText: bannerCtaText.trim() || 'Ver Ofertas',
+        secondaryCtaText: bannerSecondaryCtaText.trim() || undefined,
+        highlightNote: bannerHighlightNote.trim() || undefined,
+        repeatInBottomSlider:
+          bannerSlot === 'hero_carousel' ? bannerRepeatInBottomSlider : false,
+        steps: normalizedSteps,
         theme: bannerTheme,
         imageUrl: bannerImage.trim() || GENERATED_IMAGES.prodLavanderia,
         linkedCategoryId: bannerCategoryId || undefined,
@@ -7379,7 +7419,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </label>
                           <select
                             value={bannerTheme}
-                            onChange={(e) => setBannerTheme(e.target.value as BannerThemeType)}
+                            onChange={(e) => {
+                              const nextTheme = e.target.value as BannerThemeType;
+                              setBannerTheme(nextTheme);
+                              if (nextTheme === 'whatsapp_steps' && !editingBanner) {
+                                if (!bannerTitle.trim()) {
+                                  setBannerTitle(
+                                    'É simples: escolha seus produtos e envie a lista no WhatsApp sem custo algum'
+                                  );
+                                }
+                                if (!bannerSubtitle.trim()) {
+                                  setBannerSubtitle(
+                                    'Sem cadastro complicado e sem pagamento online obrigatório. Monte sua listagem em segundos e receba atendimento rápido direto no WhatsApp.'
+                                  );
+                                }
+                                if (
+                                  !bannerBadge.trim() ||
+                                  bannerBadge === 'NOVA CAMPANHA · LIMPER MT'
+                                ) {
+                                  setBannerBadge(
+                                    'PEDIDO FÁCIL NO WHATSAPP · 100% GRATUITO'
+                                  );
+                                }
+                                if (
+                                  !bannerCtaText.trim() ||
+                                  bannerCtaText === 'Aproveitar Ofertas'
+                                ) {
+                                  setBannerCtaText('Escolher Produtos no Catálogo');
+                                }
+                                if (!bannerSecondaryCtaText.trim()) {
+                                  setBannerSecondaryCtaText('Enviar Lista no WhatsApp');
+                                }
+                                if (!bannerHighlightNote.trim()) {
+                                  setBannerHighlightNote(
+                                    'Sem taxa de envio · Sem compromisso · Varejo e Atacado'
+                                  );
+                                }
+                                setBannerRepeatInBottomSlider(true);
+                              }
+                            }}
                             className="w-full px-3 py-2 bg-[#FAFAFA] border border-zinc-300 rounded-xl text-xs font-bold text-zinc-900"
                           >
                             <option value="yellow_red">
@@ -7394,9 +7472,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <option value="logistics_fleet">
                               Logística Limper MT (Moto Limper, Caminhão &amp; MT)
                             </option>
+                            <option value="whatsapp_steps">
+                              Guia WhatsApp Passo a Passo (Lista 100% Gratuita)
+                            </option>
                           </select>
                         </div>
                       </div>
+
+                      {bannerSlot === 'hero_carousel' && (
+                        <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={bannerRepeatInBottomSlider}
+                            onChange={(e) =>
+                              setBannerRepeatInBottomSlider(e.target.checked)
+                            }
+                            className="mt-0.5 rounded border-emerald-400 text-emerald-700 focus:ring-emerald-600"
+                          />
+                          <div className="text-xs">
+                            <span className="font-extrabold text-zinc-900 block">
+                              Repetir este banner também no Slider Rotativo Inferior (parte de baixo)
+                            </span>
+                            <span className="text-[11px] text-zinc-600">
+                              Quando ativado, o cliente vê este banner no carrossel do topo e em rotação junto com o banner inferior da loja.
+                            </span>
+                          </div>
+                        </label>
+                      )}
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -7471,6 +7573,88 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </select>
                         </div>
                       </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-zinc-700 mb-1">
+                            Texto do 2º Botão (WhatsApp / Secundário)
+                          </label>
+                          <input
+                            type="text"
+                            value={bannerSecondaryCtaText}
+                            onChange={(e) => setBannerSecondaryCtaText(e.target.value)}
+                            placeholder="Ex: Enviar Lista no WhatsApp"
+                            className="w-full px-3 py-2 bg-[#FAFAFA] border border-zinc-300 rounded-xl text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-zinc-700 mb-1">
+                            Destaques de Confiança (separe por · )
+                          </label>
+                          <input
+                            type="text"
+                            value={bannerHighlightNote}
+                            onChange={(e) => setBannerHighlightNote(e.target.value)}
+                            placeholder="Ex: Sem taxa de envio · Sem compromisso · Atacado e Varejo"
+                            className="w-full px-3 py-2 bg-[#FAFAFA] border border-zinc-300 rounded-xl text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      {bannerTheme === 'whatsapp_steps' && (
+                        <div className="p-4 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] space-y-3">
+                          <div>
+                            <span className="text-xs font-extrabold text-zinc-900 block">
+                              Passos Explicativos Exibidos no Banner (3 Etapas)
+                            </span>
+                            <span className="text-[11px] text-zinc-600">
+                              Personalize como explicar para o cliente que basta adicionar itens e enviar pelo WhatsApp sem custo.
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            {bannerSteps.slice(0, 3).map((step, sIdx) => (
+                              <div
+                                key={`edit-step-${sIdx + 1}`}
+                                className="p-2.5 rounded-xl bg-white border border-amber-200 space-y-2"
+                              >
+                                <span className="inline-block px-2 py-0.5 rounded bg-zinc-950 text-[#FFBE00] font-mono text-[10px] font-black">
+                                  PASSO 0{sIdx + 1}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={step.title}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setBannerSteps((prev) =>
+                                      prev.map((item, i) =>
+                                        i === sIdx ? { ...item, title: val } : item
+                                      )
+                                    );
+                                  }}
+                                  placeholder={`Título passo ${sIdx + 1}`}
+                                  className="w-full px-2.5 py-1.5 bg-[#FAFAFA] border border-zinc-300 rounded-lg text-xs font-bold"
+                                />
+                                <textarea
+                                  rows={2}
+                                  value={step.description}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setBannerSteps((prev) =>
+                                      prev.map((item, i) =>
+                                        i === sIdx
+                                          ? { ...item, description: val }
+                                          : item
+                                      )
+                                    );
+                                  }}
+                                  placeholder={`Descrição passo ${sIdx + 1}`}
+                                  className="w-full px-2.5 py-1.5 bg-[#FAFAFA] border border-zinc-300 rounded-lg text-[11px] leading-snug"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Search & Link Offer Products into this Banner */}
                       <div className="p-4 rounded-2xl bg-[#FAFAFA] border border-zinc-200 space-y-3">
@@ -7687,10 +7871,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                           </div>
 
-                          <div className="p-4 space-y-2.5">
+                            <div className="p-4 space-y-2.5">
                             <p className="text-xs text-zinc-500 line-clamp-2">
                               {b.subtitle}
                             </p>
+                            {b.repeatInBottomSlider && b.slot === 'hero_carousel' && (
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-800">
+                                ↻ Repete no Slider Inferior da Home
+                              </span>
+                            )}
+                            {b.theme === 'whatsapp_steps' && b.steps && b.steps.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {b.steps.slice(0, 3).map((st, sIdx) => (
+                                  <span
+                                    key={`${b.id}-step-${sIdx}`}
+                                    className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-[10px] font-bold text-zinc-800"
+                                  >
+                                    0{sIdx + 1}. {st.title}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             <div>
                               <span className="block text-[10px] font-mono uppercase text-zinc-400 font-bold mb-1">
                                 Ofertas exibidas neste banner ({linkedProds.length}):

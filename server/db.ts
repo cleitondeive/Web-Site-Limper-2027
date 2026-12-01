@@ -111,6 +111,7 @@ interface LocalDbFileShape {
   sellerQuotes: SellerQuote[];
   sellerCustomProducts: SellerCustomProduct[];
   monthlySalesGoals: MonthlySalesGoal[];
+  appliedMigrations?: string[];
 }
 
 const DEFAULT_BACKUP_SCHEDULE: BackupScheduleConfig = {
@@ -391,6 +392,45 @@ class LimperDatabase {
         this.seedCompletedAt = metaRes.rows[0].value?.seededAt || null;
       }
 
+      const whatsappMigration = await client.query<{ key: string }>(
+        'SELECT key FROM app_meta WHERE key = $1',
+        ['whatsapp_steps_banner_seeded_v1']
+      );
+      if (whatsappMigration.rows.length === 0) {
+        const defaultWhatsappBanner = INITIAL_BANNERS.find(
+          (b) => b.id === 'banner-hero-whatsapp-steps' || b.theme === 'whatsapp_steps'
+        );
+        if (defaultWhatsappBanner) {
+          const existing = await client.query<{ id: string }>(
+            "SELECT id FROM promo_banners WHERE id = $1 OR data->>'theme' = 'whatsapp_steps' LIMIT 1",
+            [defaultWhatsappBanner.id]
+          );
+          if (existing.rows.length === 0) {
+            await client.query(
+              `INSERT INTO promo_banners (id, title, active, sort_order, data, updated_at)
+               VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
+               ON CONFLICT (id) DO NOTHING`,
+              [
+                defaultWhatsappBanner.id,
+                defaultWhatsappBanner.title,
+                Boolean(defaultWhatsappBanner.active),
+                defaultWhatsappBanner.order ?? 2,
+                JSON.stringify(defaultWhatsappBanner),
+              ]
+            );
+          }
+        }
+        await client.query(
+          `INSERT INTO app_meta (key, value, updated_at)
+           VALUES ($1, $2::jsonb, NOW())
+           ON CONFLICT (key) DO NOTHING`,
+          [
+            'whatsapp_steps_banner_seeded_v1',
+            JSON.stringify({ appliedAt: new Date().toISOString() }),
+          ]
+        );
+      }
+
       await client.query(
         `INSERT INTO app_meta (key, value, updated_at)
          VALUES ($1, $2::jsonb, NOW())
@@ -446,7 +486,36 @@ class LimperDatabase {
             monthlySalesGoals: Array.isArray(parsed.monthlySalesGoals)
               ? parsed.monthlySalesGoals
               : [],
+            appliedMigrations: Array.isArray(parsed.appliedMigrations)
+              ? parsed.appliedMigrations
+              : [],
           };
+          if (!this.localData.appliedMigrations?.includes('whatsapp_steps_banner_seeded_v1')) {
+            const defaultWhatsappBanner = INITIAL_BANNERS.find(
+              (b) => b.id === 'banner-hero-whatsapp-steps' || b.theme === 'whatsapp_steps'
+            );
+            if (
+              defaultWhatsappBanner &&
+              !this.localData.banners.some(
+                (b) =>
+                  b.id === 'banner-hero-whatsapp-steps' || b.theme === 'whatsapp_steps'
+              )
+            ) {
+              const existing = this.localData.banners;
+              this.localData.banners = [
+                existing[0],
+                defaultWhatsappBanner,
+                ...existing.slice(1),
+              ]
+                .filter(Boolean)
+                .map((b, idx) => ({ ...b, order: idx + 1 }));
+            }
+            this.localData.appliedMigrations = [
+              ...(this.localData.appliedMigrations || []),
+              'whatsapp_steps_banner_seeded_v1',
+            ];
+            this.flushLocalStore();
+          }
           this.seedCompletedAt = this.localData.seedCompletedAt;
           return;
         }
@@ -475,6 +544,7 @@ class LimperDatabase {
       sellerQuotes: [],
       sellerCustomProducts: [],
       monthlySalesGoals: [],
+      appliedMigrations: ['whatsapp_steps_banner_seeded_v1'],
     };
     this.seedCompletedAt = nowIso;
     this.flushLocalStore();

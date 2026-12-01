@@ -84,11 +84,11 @@ import {
   type AdminBootstrapResponse,
   type ServerDatabaseStatus,
 } from './utils/api';
-import { GENERATED_IMAGES } from './data/initialCatalog';
-import { ProductImageWithFallback, ResponsiveBannerImage } from './components/CategoryIcon';
+import { ProductImageWithFallback } from './components/CategoryIcon';
 import { ActiveView, Header } from './components/Header';
 import { MegaMenu } from './components/MegaMenu';
 import { HeroCarousel } from './components/HeroCarousel';
+import { BottomBannerSlider } from './components/BottomBannerSlider';
 import { CategoryBar } from './components/CategoryBar';
 import { ProductCard, ProductDetailModal } from './components/ProductCard';
 import { ProductShelfCarousel } from './components/ProductShelfCarousel';
@@ -878,9 +878,7 @@ export default function App() {
 
   // Active Promo Kits managed in Admin ("Kits Prontos de Limpeza com Imagem")
   const activeKits = kits.filter((k) => k.active);
-  const activeBottomBanner = banners.find(
-    (b) => b.slot === 'bottom_banner' && b.active
-  );
+  const totalCartItems = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const cartTotals = calculateCartTotals(
     cart,
@@ -1070,6 +1068,14 @@ export default function App() {
               onApplyCoupon={(code) => {
                 setActiveCouponCode(code);
                 showToast(`Cupom ${code} ativado na sua Cesta!`);
+              }}
+              cartCount={totalCartItems}
+              onOpenCartOrWhatsApp={() => {
+                if (cart.length > 0) {
+                  setIsCartOpen(true);
+                } else {
+                  setIsQuickOrderModalOpen(true);
+                }
               }}
               latestActiveOrder={latestActiveOrder}
             />
@@ -1604,189 +1610,34 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Bottom Promotional Banner ("Mais Banner na Parte de Baixo" - Managed dynamically via Admin) */}
-              <div className="rounded-3xl overflow-hidden border border-zinc-200 shadow-sm bg-gradient-to-r from-[#141416] via-[#1F2024] to-[#2B2E34] text-white grid grid-cols-1 lg:grid-cols-12 items-center">
-                <div className="lg:col-span-7 p-6 sm:p-10 space-y-4">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-[#FFBE00] text-zinc-950 text-xs font-extrabold uppercase tracking-wider">
-                    {activeBottomBanner
-                      ? activeBottomBanner.badge
-                      : 'AV. COUTO MAGALHÃES, 2820 · VÁRZEA GRANDE - MT'}
-                  </div>
-                  <h2 className="font-display text-2xl sm:text-4xl font-black tracking-tight leading-tight">
-                    {activeBottomBanner ? (
-                      activeBottomBanner.title
-                    ) : (
-                      <>
-                        Abasteça Condomínio, Clínica, Lava-Jato ou Residência com{' '}
-                        <span className="text-[#FFBE00]">Galões de 5L Quimiprol</span>
-                      </>
-                    )}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed max-w-xl">
-                    {activeBottomBanner
-                      ? activeBottomBanner.subtitle
-                      : 'Compre online sem fila, pague via PIX sem taxa de intermediários ou na retirada e retire em 15 minutos na Av. Couto Magalhães, 2820 - Centro Norte, Várzea Grande.'}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeBottomBanner?.linkedCategoryId) {
-                          setSelectedCategoryId(activeBottomBanner.linkedCategoryId);
-                          document
-                            .getElementById('catalogo')
-                            ?.scrollIntoView({ behavior: 'smooth' });
-                        } else {
-                          setIsQuickOrderModalOpen(true);
-                        }
-                      }}
-                      className="px-5 py-3 bg-[#FFBE00] hover:bg-[#F59E0B] text-zinc-950 font-extrabold text-xs sm:text-sm rounded-xl inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      <span>
-                        {activeBottomBanner?.ctaText || 'Abrir Compra Rápida por Lista'}
-                      </span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsAccountModalOpen(true)}
-                      className="px-5 py-3 bg-white/10 hover:bg-white/20 text-white font-bold text-xs sm:text-sm rounded-xl border border-white/15 cursor-pointer"
-                    >
-                      Cadastrar p/ Desconto Clube Limper
-                    </button>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-5 h-full bg-[#FFBE00] p-6 sm:p-8 flex flex-col justify-between text-zinc-950">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <span className="text-[11px] font-mono uppercase font-black text-[#BA1826]">
-                        OFERTAS DESTE BANNER
-                      </span>
-                      <h3 className="font-display text-xl sm:text-2xl font-black leading-tight mt-0.5">
-                        Destaques Selecionados
-                      </h3>
-                    </div>
-                    <div className="w-16 h-16 rounded-full bg-[#BA1826] text-white font-mono font-black text-xs flex flex-col items-center justify-center shrink-0 shadow-md text-center">
-                      {allCatalogPricesHidden ? (
-                        <>
-                          <span className="text-[9px] text-[#FFBE00]">LISTA</span>
-                          <span className="text-[11px] leading-tight">WHATS</span>
-                          <span className="text-[9px]">15 MIN</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>ATÉ</span>
-                          <span className="text-base leading-none">25%</span>
-                          <span className="text-[9px] text-[#FFBE00]">OFF</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {(() => {
-                    const bottomLinkedProducts = (
-                      activeBottomBanner?.featuredProductIds || []
-                    )
-                      .map((id) =>
-                        products.find((p) => p.id === id && p.status === 'active')
-                      )
-                      .filter((p): p is Product => Boolean(p))
-                      .slice(0, 2);
-
-                    if (bottomLinkedProducts.length > 0) {
-                      return (
-                        <div className="my-4 space-y-2">
-                          {bottomLinkedProducts.map((prod) => (
-                            <div
-                              key={`bottom-banner-prod-${prod.id}`}
-                              onClick={() => setDetailProduct(prod)}
-                              className="rounded-2xl bg-white border border-amber-300 p-2.5 flex items-center justify-between gap-3 cursor-pointer hover:shadow-md transition-all"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="w-12 h-12 rounded-xl overflow-hidden border border-zinc-200 shrink-0 bg-zinc-50">
-                                  <ProductImageWithFallback
-                                    src={prod.imageUrl}
-                                    alt={prod.title}
-                                    volumeLabel={prod.volumeLabel}
-                                    variant="thumbnail"
-                                    className="w-full h-full object-cover"
-                                  />
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="font-extrabold text-xs text-zinc-900 truncate">
-                                    {prod.title}
-                                  </div>
-                                  <div className="font-mono text-xs font-black text-[#E3262E]">
-                                    {settings.hideAllPrices || prod.showPrice === false
-                                      ? 'Sob Consulta'
-                                      : formatCurrency(getEffectivePrice(prod))}
-                                  </div>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleAddToCart(prod);
-                                }}
-                                className="px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-[#FFBE00] font-extrabold text-[11px] shrink-0 cursor-pointer"
-                              >
-                                + Na Cesta
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div className="my-4 rounded-2xl overflow-hidden h-36 bg-white border border-amber-300 flex items-center justify-between p-3 gap-3">
-                        <ResponsiveBannerImage
-                          src={
-                            activeBottomBanner?.imageUrl ||
-                            GENERATED_IMAGES.bannerAutomotivo
-                          }
-                          alt="Linha Automotiva e Limpeza Pesada Quimiprol"
-                          variant="bannerThumb"
-                          className="w-28 h-full object-cover rounded-xl shrink-0"
-                        />
-                        <div className="space-y-1 text-xs">
-                          <div className="font-extrabold text-zinc-900">
-                            Detergente c/ Cera 5L + Limpa Alumínio 5L + Gel Pneu
-                          </div>
-                          <p className="text-[11px] text-zinc-600">
-                            Alto poder de espuma e brilho espelhado.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedCategoryId('cat-automotiva');
-                              document
-                                .getElementById('catalogo')
-                                ?.scrollIntoView({ behavior: 'smooth' });
-                            }}
-                            className="text-xs font-extrabold text-[#BA1826] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <span>Ver Linha Automotiva</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  <div className="text-[11px] font-bold flex items-center justify-between border-t border-amber-500/40 pt-2.5">
-                    <span>Retirada Grátis em 15min</span>
-                    <span>
-                      Central:{' '}
-                      {settings.whatsappDisplay ||
-                        formatStoreWhatsAppDisplay(settings.whatsappNumber) ||
-                        '(65) 3029-6824'}
-                    </span>
-                  </div>
-                </div>
-              </div>
+              {/* Bottom Rotating Promotional Slider ("Slider Inferior" - Combines Bottom Banner + Repeated Top WhatsApp Guide) */}
+              <BottomBannerSlider
+                banners={banners}
+                products={products}
+                settings={settings}
+                allCatalogPricesHidden={allCatalogPricesHidden}
+                cartCount={totalCartItems}
+                onSelectCategory={(catId) => {
+                  setSelectedCategoryId(catId);
+                  setOnlyOffers(false);
+                  setOnlyFavorites(false);
+                }}
+                onSelectOffers={() => {
+                  setOnlyOffers(true);
+                  setOnlyFavorites(false);
+                }}
+                onSelectProduct={(prod) => handleOpenProductDetail(prod)}
+                onAddToCart={handleAddToCart}
+                onOpenQuickOrderModal={() => setIsQuickOrderModalOpen(true)}
+                onOpenAccountModal={() => setIsAccountModalOpen(true)}
+                onOpenCartOrWhatsApp={() => {
+                  if (cart.length > 0) {
+                    setIsCartOpen(true);
+                  } else {
+                    setIsQuickOrderModalOpen(true);
+                  }
+                }}
+              />
 
               {/* 5 Light & Cohesive Benefit Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
