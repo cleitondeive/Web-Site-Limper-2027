@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
@@ -344,6 +345,7 @@ async function startServer(): Promise<void> {
   await db.init();
 
   const app = express();
+  const server = http.createServer(app);
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '25mb' }));
@@ -390,14 +392,19 @@ async function startServer(): Promise<void> {
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server },
+        ws: { server },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(
       `[Limper MT] Server running on http://0.0.0.0:${PORT} (${IS_PRODUCTION ? 'production' : 'development'} · DB: ${db.getMode()})`
     );
