@@ -13,13 +13,11 @@ import {
   Gift,
   History,
   Home as HomeIcon,
-  Lock,
   MapPin,
   Menu,
   MessageCircle,
   Package,
   Percent,
-  Phone,
   ShoppingBag,
   ShoppingBasket,
   Sparkles,
@@ -65,6 +63,7 @@ import {
   formatBackupByteSize,
   formatBrDateFromYmd,
   formatCurrency,
+  formatStoreWhatsAppDisplay,
   getCustomerAddresses,
   getCustomerLatestActiveOrder,
   getEffectivePrice,
@@ -85,7 +84,7 @@ import {
   type AdminBootstrapResponse,
   type ServerDatabaseStatus,
 } from './utils/api';
-import { GENERATED_IMAGES, LIMPER_LOGO_URL } from './data/initialCatalog';
+import { GENERATED_IMAGES } from './data/initialCatalog';
 import { ProductImageWithFallback, ResponsiveBannerImage } from './components/CategoryIcon';
 import { ActiveView, Header } from './components/Header';
 import { MegaMenu } from './components/MegaMenu';
@@ -99,6 +98,7 @@ import {
 } from './components/CartCheckoutDrawer';
 import { OrdersHistoryView } from './components/OrdersHistoryModal';
 import { OfflineIndicator } from './components/PWAControls';
+import { StoreFooter } from './components/StoreFooter';
 import { AdminDashboard } from './components/AdminDashboard';
 import {
   CepLocationModal,
@@ -920,6 +920,7 @@ export default function App() {
         <>
           <Header
             activeView={activeView}
+            selectedCategoryId={selectedCategoryId}
             onlyOffers={onlyOffers}
             hasActiveFilters={hasActiveFilters}
             isMegaMenuOpen={isMegaMenuOpen}
@@ -944,6 +945,13 @@ export default function App() {
             }}
             onAddToCart={handleAddToCart}
             onSelectStore={handleGoHome}
+            onSelectCategory={(catId) => {
+              setActiveView('store');
+              setSelectedCategoryId(catId);
+              setOnlyOffers(false);
+              setOnlyFavorites(false);
+              setIsMegaMenuOpen(false);
+            }}
             onToggleMegaMenu={() => setIsMegaMenuOpen((prev) => !prev)}
             onSelectOffers={() => {
               setActiveView('store');
@@ -1024,6 +1032,7 @@ export default function App() {
             {/* Section 1: Light Smart Solutions Bar + Auto-Rotating Promotional Banner Carousel */}
             <HeroCarousel
               banners={banners}
+              categories={categories}
               products={products}
               coupons={coupons}
               settings={settings}
@@ -1769,7 +1778,12 @@ export default function App() {
 
                   <div className="text-[11px] font-bold flex items-center justify-between border-t border-amber-500/40 pt-2.5">
                     <span>Retirada Grátis em 15min</span>
-                    <span>Central: {settings.whatsappDisplay}</span>
+                    <span>
+                      Central:{' '}
+                      {settings.whatsappDisplay ||
+                        formatStoreWhatsAppDisplay(settings.whatsappNumber) ||
+                        '(65) 3029-6824'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1993,7 +2007,10 @@ export default function App() {
                             Ou prefere Retirada no Balcão Grátis? (Sem pedido mínimo · Pronto em 15min)
                           </strong>
                           <span className="text-emerald-800">
-                            Monte sua lista no site e retire grátis direto na loja: {settings.storeAddress}.
+                            Monte sua lista no site e retire grátis direto na loja:{' '}
+                            {settings.storeAddress ||
+                              'Av. Couto Magalhães, 2820 - Centro Norte, Várzea Grande - MT, 78110-400'}
+                            .
                           </span>
                         </div>
                       </div>
@@ -2041,7 +2058,10 @@ export default function App() {
                         Seg a Sex: 07h30 às 18h00 · Sáb: 07h30 às 13h00
                       </p>
                       <p className="font-mono font-extrabold text-zinc-900">
-                        WhatsApp / Central: {settings.whatsappDisplay}
+                        WhatsApp / Central:{' '}
+                        {settings.whatsappDisplay ||
+                          formatStoreWhatsAppDisplay(settings.whatsappNumber) ||
+                          '(65) 3029-6824'}
                       </p>
                     </div>
                   </div>
@@ -2584,73 +2604,32 @@ export default function App() {
         }}
       />
 
-      {/* Clean Light Institutional Footer with Official Várzea Grande Address & Phone (Storefront Only) */}
+      {/* Premium Institutional Storefront Footer with Limper MT Mark, Official Address & Phone */}
       {activeView !== 'admin' && (
-        <footer className="bg-white text-zinc-600 border-t border-zinc-200 pt-8 pb-24 md:pb-8 no-print">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 text-xs">
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={handleGoHome}
-                title="Voltar para o Início · Limper MT"
-                className="flex items-center gap-3 text-left group cursor-pointer rounded-xl p-1 -ml-1 hover:bg-amber-50/70 transition-colors"
-              >
-                <img
-                  src={LIMPER_LOGO_URL}
-                  alt="Limper MT"
-                  loading="lazy"
-                  decoding="async"
-                  className="h-8 w-auto object-contain group-hover:scale-[1.02] transition-transform"
-                />
-                <span className="font-display text-sm font-extrabold text-zinc-900 group-hover:text-[#E3262E] transition-colors">
-                  Catálogo Delivery & Central de Retirada Rápida 15min
-                </span>
-              </button>
-              <div className="flex flex-wrap items-center gap-2 text-zinc-600">
-                <MapPin className="w-3.5 h-3.5 text-[#E3262E] shrink-0" />
-                <strong className="text-zinc-900">Endereço:</strong>
-                <span>{settings.storeAddress}</span>
-                <span aria-hidden="true">·</span>
-                <Phone className="w-3.5 h-3.5 text-[#E3262E] shrink-0" />
-                <strong className="text-zinc-900">Telefone:</strong>
-                <span className="font-mono font-bold text-zinc-900">
-                  {settings.whatsappDisplay}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3.5">
-              <a
-                href={buildStoreWhatsAppHref(settings.whatsappNumber)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-zinc-900 hover:text-[#E3262E] font-bold transition-colors"
-              >
-                <MessageCircle className="w-4 h-4 text-[#1DA851]" />
-                <span>Atendimento WhatsApp: {settings.whatsappDisplay}</span>
-              </a>
-              <span aria-hidden="true" className="text-zinc-300">
-                ·
-              </span>
-              <a
-                href="#admin"
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (typeof window !== 'undefined') {
-                    window.location.hash = 'admin';
-                  }
-                  setActiveView('admin');
-                }}
-                title="Acesso restrito para equipe Limper MT"
-                aria-label="Área Restrita - Acesso Administrativo"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200/90 text-zinc-500 hover:text-zinc-950 hover:border-zinc-300 hover:bg-zinc-50 font-semibold transition-colors cursor-pointer"
-              >
-                <Lock className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Área Restrita</span>
-              </a>
-            </div>
-          </div>
-        </footer>
+        <StoreFooter
+          settings={settings}
+          categories={categories}
+          hideAllPrices={allCatalogPricesHidden}
+          onGoHome={handleGoHome}
+          onSelectOffers={() => {
+            setActiveView('store');
+            setSelectedCategoryId('');
+            setOnlyOffers(true);
+            setOnlyFavorites(false);
+            setIsMegaMenuOpen(false);
+          }}
+          onSelectCategory={(categoryId) => {
+            setActiveView('store');
+            setSelectedCategoryId(categoryId);
+            setOnlyOffers(false);
+            setOnlyFavorites(false);
+            setIsMegaMenuOpen(false);
+          }}
+          onOpenMegaMenu={() => setIsMegaMenuOpen(true)}
+          onOpenQuickOrder={() => setIsQuickOrderModalOpen(true)}
+          onOpenOrders={() => setIsOrderTrackDrawerOpen(true)}
+          onOpenAdmin={() => setActiveView('admin')}
+        />
       )}
       <OfflineIndicator />
     </div>

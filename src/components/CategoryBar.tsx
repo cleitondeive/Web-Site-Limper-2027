@@ -63,11 +63,15 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
           </div>
         </div>
 
-        {/* Light Circular & Card Category Selector (Horizontal swipe on mobile, 8-col grid on md+) */}
+        {/* Light Circular & Card Category Selector (Horizontal swipe on mobile, responsive grid on md+) */}
         <div
           role="tablist"
           aria-label="Categorias de produtos"
-          className="flex md:grid md:grid-cols-8 gap-2 sm:gap-3 overflow-x-auto no-scrollbar py-1 -mx-3 px-3 md:mx-0 md:px-0"
+          className={`flex md:grid ${
+            sorted.length <= 7
+              ? 'md:grid-cols-8'
+              : 'md:grid-cols-4 lg:grid-cols-[repeat(auto-fit,minmax(126px,1fr))]'
+          } gap-2 sm:gap-3 overflow-x-auto no-scrollbar py-1 -mx-3 px-3 md:mx-0 md:px-0`}
         >
           <button
             type="button"
@@ -107,6 +111,7 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                 key={cat.id}
                 type="button"
                 role="tab"
+                title={cat.name}
                 aria-selected={isActive}
                 onClick={() => onSelectCategory(isActive ? null : cat.id)}
                 className={`group shrink-0 w-[86px] sm:w-[100px] md:w-auto flex flex-col items-center text-center p-2.5 sm:p-3 rounded-2xl border transition-all hover:-translate-y-0.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FFBE00] ${
@@ -131,7 +136,7 @@ export const CategoryBar: React.FC<CategoryBarProps> = ({
                       : 'text-zinc-700 font-semibold group-hover:text-zinc-950'
                   }`}
                 >
-                  {cat.shortName}
+                  {cat.shortName || cat.name}
                 </span>
               </button>
             );

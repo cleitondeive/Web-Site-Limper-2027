@@ -38,6 +38,7 @@ export type ActiveView = 'store' | 'orders' | 'account' | 'admin';
 
 interface HeaderProps {
   activeView: ActiveView;
+  selectedCategoryId?: string | null;
   onlyOffers: boolean;
   hasActiveFilters?: boolean;
   isMegaMenuOpen: boolean;
@@ -56,6 +57,7 @@ interface HeaderProps {
   onSelectProduct: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   onSelectStore: () => void;
+  onSelectCategory?: (categoryId: string | null) => void;
   onToggleMegaMenu: () => void;
   onSelectOffers: () => void;
   onSelectOrders: () => void;
@@ -77,6 +79,7 @@ const POPULAR_SEARCH_TERMS = [
 
 export const Header: React.FC<HeaderProps> = ({
   activeView,
+  selectedCategoryId = null,
   onlyOffers,
   hasActiveFilters = false,
   isMegaMenuOpen,
@@ -94,6 +97,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectProduct,
   onAddToCart,
   onSelectStore,
+  onSelectCategory,
   onToggleMegaMenu,
   onSelectOffers,
   onSelectOrders,
@@ -169,6 +173,20 @@ export const Header: React.FC<HeaderProps> = ({
     : activeProducts.filter((p) => p.featured).slice(0, 5);
 
   const isAwayFromHome = activeView !== 'store' || hasActiveFilters;
+
+  const sortedCategories = [...categories].sort((a, b) => a.order - b.order);
+
+  const handleHeaderCategoryClick = (catId: string | null) => {
+    setIsSearchOpen(false);
+    if (onSelectCategory) {
+      onSelectCategory(catId);
+      setTimeout(() => {
+        document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+    } else {
+      onToggleMegaMenu();
+    }
+  };
 
   const handleLogoHomeClick = () => {
     setIsSearchOpen(false);
@@ -719,6 +737,42 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Live Synced Departments Strip inside Main Header Navigation */}
+        {sortedCategories.length > 0 && (
+          <div className="bg-[#FAFAFA] border-t border-zinc-100">
+            <div className="max-w-[1360px] mx-auto px-3 sm:px-6 h-9 flex items-center gap-4 lg:gap-5 overflow-x-auto no-scrollbar text-[11px] sm:text-xs font-semibold text-zinc-600">
+              <button
+                type="button"
+                onClick={() => handleHeaderCategoryClick(null)}
+                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
+                  activeView === 'store' && !selectedCategoryId && !onlyOffers
+                    ? 'border-[#E3262E] text-[#E3262E] font-extrabold'
+                    : 'border-transparent hover:text-zinc-950 hover:border-zinc-300'
+                }`}
+              >
+                Todos os Departamentos
+              </button>
+              {sortedCategories.map((cat) => {
+                const isSelected = activeView === 'store' && selectedCategoryId === cat.id;
+                return (
+                  <button
+                    key={`nav-cat-${cat.id}`}
+                    type="button"
+                    onClick={() => handleHeaderCategoryClick(isSelected ? null : cat.id)}
+                    className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[#E3262E] text-[#E3262E] font-extrabold'
+                        : 'border-transparent hover:text-zinc-950 hover:border-[#FFBE00]'
+                    }`}
+                  >
+                    {cat.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </nav>
     </>
   );

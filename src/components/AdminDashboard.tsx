@@ -2394,13 +2394,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
+    const deriveShortName = (fullName: string) => {
+      const cleaned = fullName.trim();
+      const withoutPrefix = cleaned.replace(/^linha\s+(?:de\s+)?/i, '').trim();
+      return withoutPrefix || cleaned;
+    };
+
     if (editingCategory) {
+      const nextName = catName.trim();
+      const nameChanged = nextName !== editingCategory.name;
+      const shortNameUnedited =
+        !catShortName.trim() || catShortName.trim() === editingCategory.shortName;
+      const nextShortName =
+        nameChanged && shortNameUnedited
+          ? deriveShortName(nextName)
+          : catShortName.trim() || deriveShortName(nextName);
+
       const updated = categories.map((c) =>
         c.id === editingCategory.id
           ? {
               ...c,
-              name: catName.trim(),
-              shortName: catShortName.trim() || catName.trim(),
+              name: nextName,
+              shortName: nextShortName,
               description: catDesc.trim(),
               icon: catIcon,
             }
@@ -2408,18 +2423,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
       onSaveCategories(updated);
       setEditingCategory(null);
-      setCategoryFeedback(`Categoria "${catName.trim()}" atualizada com sucesso.`);
+      setCategoryFeedback(`Categoria "${nextName}" atualizada com sucesso.`);
     } else {
+      const nextName = catName.trim();
       const newCat: Category = {
         id: `cat-${Date.now()}`,
-        name: catName.trim(),
-        shortName: catShortName.trim() || catName.trim(),
+        name: nextName,
+        shortName: catShortName.trim() || deriveShortName(nextName),
         description: catDesc.trim() || 'Linha de produtos Limper MT',
         icon: catIcon,
         order: categories.length + 1,
       };
       onSaveCategories([...categories, newCat]);
-      setCategoryFeedback(`Nova categoria "${catName.trim()}" adicionada à vitrine.`);
+      setCategoryFeedback(`Nova categoria "${nextName}" adicionada à vitrine.`);
     }
     recordAdminAction({
       category: 'catalog_policy',
@@ -8006,7 +8022,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="text"
                       required
                       value={catName}
-                      onChange={(e) => setCatName(e.target.value)}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        const prevAutoShort = catName
+                          .trim()
+                          .replace(/^linha\s+(?:de\s+)?/i, '')
+                          .trim();
+                        const shouldSyncShort =
+                          !catShortName.trim() ||
+                          catShortName.trim() === prevAutoShort ||
+                          (editingCategory && catShortName.trim() === editingCategory.shortName);
+                        setCatName(nextVal);
+                        if (shouldSyncShort) {
+                          setCatShortName(
+                            nextVal
+                              .trim()
+                              .replace(/^linha\s+(?:de\s+)?/i, '')
+                              .trim()
+                          );
+                        }
+                      }}
                       placeholder="Ex: Linha Piscina & Tratamento"
                       className="w-full px-3 py-2 bg-[#FAFAFA] border border-zinc-300 rounded-xl text-xs"
                     />
@@ -8014,14 +8049,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div>
                     <label className="block text-xs font-bold text-zinc-700 mb-1">
-                      Nome Curto (Ícone Circular) *
+                      Nome Curto (Ícone Circular)
                     </label>
                     <input
                       type="text"
-                      required
                       value={catShortName}
                       onChange={(e) => setCatShortName(e.target.value)}
-                      placeholder="Ex: Piscina"
+                      placeholder="Ex: Piscina (automático se vazio)"
                       className="w-full px-3 py-2 bg-[#FAFAFA] border border-zinc-300 rounded-xl text-xs"
                     />
                   </div>
@@ -8035,7 +8069,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <CategoryIcon name={catIcon} className="w-4 h-4" />
                       </div>
                       <span className="text-xs font-extrabold text-zinc-900 truncate">
-                        {catShortName.trim() || 'Nome Curto'}
+                        {catShortName.trim() || catName.trim() || 'Nome Curto'}
                       </span>
                     </div>
                   </div>

@@ -19,7 +19,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { INITIAL_BANNERS, LIMPER_LOGO_URL } from '../data/initialCatalog';
-import { Order, Product, PromoBanner, PromoCoupon, StoreSettings } from '../types/commerce';
+import { Category, Order, Product, PromoBanner, PromoCoupon, StoreSettings } from '../types/commerce';
 import {
   buildLogisticsWhatsAppConsultUrl,
   formatCurrency,
@@ -32,6 +32,7 @@ import { ProductImageWithFallback, ResponsiveBannerImage } from './CategoryIcon'
 
 interface HeroCarouselProps {
   banners?: PromoBanner[];
+  categories?: Category[];
   products?: Product[];
   coupons?: PromoCoupon[];
   settings?: StoreSettings;
@@ -54,6 +55,7 @@ interface HeroCarouselProps {
 
 export const HeroCarousel: React.FC<HeroCarouselProps> = ({
   banners = INITIAL_BANNERS,
+  categories = [],
   products = [],
   coupons = [],
   settings,
@@ -122,56 +124,67 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
     }, 2600);
   };
 
+  const sortedCategories = [...categories].sort((a, b) => a.order - b.order);
+  const resolveHeroCategory = (preferredId: string, fallbackIndex: number) =>
+    sortedCategories.find((c) => c.id === preferredId) ||
+    sortedCategories[fallbackIndex] ||
+    null;
+
+  const heroCat0 = resolveHeroCategory('cat-casa', 0);
+  const heroCat1 = resolveHeroCategory('cat-lavanderia', 1);
+  const heroCat2 = resolveHeroCategory('cat-pesada', 2);
+  const heroCat3 = resolveHeroCategory('cat-automotiva', 3);
+
   const smartSolutionCards = [
     {
-      id: 'sol-casa',
-      title: 'Casa & Perfumaria',
-      subtitle: 'Água p/ Lençol & Álcool 5L',
-      badge: 'Mais Vendido',
+      id: heroCat0?.id || 'sol-casa',
+      title: heroCat0?.name || 'Casa & Perfumaria',
+      subtitle: heroCat0?.description || 'Água p/ Lençol & Álcool 5L',
+      badge: heroCat0?.shortName || 'Mais Vendido',
       icon: Home,
-      isActive: selectedCategoryId === 'cat-casa' && !onlyFavorites,
+      isActive: Boolean(heroCat0 && selectedCategoryId === heroCat0.id && !onlyFavorites),
       accent: 'yellow' as const,
       onClick: () => {
-        onSelectCategory('cat-casa');
+        onSelectCategory(heroCat0?.id || 'cat-casa');
         scrollToCatalog();
       },
     },
     {
-      id: 'sol-lavanderia',
-      title: 'Lavanderia 5 Litros',
-      subtitle: 'Sabão, Amaciante & Alvejante',
-      badge: 'Economia Mensal',
+      id: heroCat1?.id || 'sol-lavanderia',
+      title: heroCat1?.name || 'Lavanderia 5 Litros',
+      subtitle: heroCat1?.description || 'Sabão, Amaciante & Alvejante',
+      badge: heroCat1?.shortName || 'Economia Mensal',
       icon: Shirt,
-      isActive: selectedCategoryId === 'cat-lavanderia' && !onlyFavorites,
+      isActive: Boolean(heroCat1 && selectedCategoryId === heroCat1.id && !onlyFavorites),
       accent: 'yellow' as const,
       onClick: () => {
-        onSelectCategory('cat-lavanderia');
+        onSelectCategory(heroCat1?.id || 'cat-lavanderia');
         scrollToCatalog();
       },
     },
     {
-      id: 'sol-pesada',
-      title: 'Pós-Obra & Limpeza Pesada',
-      subtitle: 'Cloro, Quimi 90 & Limpa Piso',
-      badge: 'Uso Profissional',
+      id: heroCat2?.id || 'sol-pesada',
+      title: heroCat2?.name || 'Pós-Obra & Limpeza Pesada',
+      subtitle: heroCat2?.description || 'Cloro, Quimi 90 & Limpa Piso',
+      badge: heroCat2?.shortName || 'Uso Profissional',
       icon: ShieldAlert,
-      isActive: selectedCategoryId === 'cat-pesada' && !onlyFavorites,
+      isActive: Boolean(heroCat2 && selectedCategoryId === heroCat2.id && !onlyFavorites),
       accent: 'red' as const,
       onClick: () => {
-        onSelectCategory('cat-pesada');
+        onSelectCategory(heroCat2?.id || 'cat-pesada');
         scrollToCatalog();
       },
     },
     {
-      id: 'sol-auto',
-      title: 'Estética Automotiva',
-      subtitle: 'Shampoo c/ Cera & Alumínio',
-      badge: 'Linha Lava-Jato',
+      id: heroCat3?.id || 'sol-auto',
+      title: heroCat3?.name || 'Estética Automotiva',
+      subtitle: heroCat3?.description || 'Shampoo c/ Cera & Alumínio',
+      badge: heroCat3?.shortName || 'Linha Lava-Jato',
       icon: Car,
-      isActive: selectedCategoryId === 'cat-automotiva' && !onlyFavorites,
+      isActive: Boolean(heroCat3 && selectedCategoryId === heroCat3.id && !onlyFavorites),
       accent: 'yellow' as const,
       onClick: () => {
-        onSelectCategory('cat-automotiva');
+        onSelectCategory(heroCat3?.id || 'cat-automotiva');
         scrollToCatalog();
       },
     },
