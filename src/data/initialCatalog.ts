@@ -697,7 +697,24 @@ export const INITIAL_COUPONS: PromoCoupon[] = [
   },
 ];
 
+export const WHATSAPP_STEPS_BANNER: PromoBanner = {
+  id: 'banner-hero-whatsapp-steps',
+  slot: 'hero_carousel',
+  badge: 'PEDIDO FÁCIL NO WHATSAPP · 100% GRATUITO',
+  title: 'Escolha seus produtos e envie a lista pelo WhatsApp',
+  subtitle:
+    'Monte sua lista em segundos e receba atendimento da nossa equipe, sem pagamento antecipado.',
+  ctaText: 'Escolher Produtos no Catálogo',
+  theme: 'whatsapp_steps',
+  imageUrl: GENERATED_IMAGES.prodLavanderia,
+  repeatInBottomSlider: true,
+  featuredProductIds: [],
+  active: true,
+  order: 6,
+};
+
 export const INITIAL_BANNERS: PromoBanner[] = [
+  WHATSAPP_STEPS_BANNER,
   {
     id: 'banner-hero-1',
     slot: 'hero_carousel',

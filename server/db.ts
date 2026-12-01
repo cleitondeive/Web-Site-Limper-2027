@@ -21,6 +21,7 @@ import type {
 } from '../src/types/commerce.ts';
 import {
   INITIAL_BANNERS,
+  WHATSAPP_STEPS_BANNER,
   INITIAL_CATEGORIES,
   INITIAL_COUPONS,
   INITIAL_KITS,
@@ -40,6 +41,8 @@ import {
 const { Pool } = pg;
 
 export const DB_SCHEMA_VERSION = 1;
+
+const WHATSAPP_STEPS_MIGRATION = 'whatsapp_steps_banner_seeded_v2';
 
 export interface StoredAdminUserRecord extends AdminUser {
   passwordHash: string;
@@ -394,38 +397,28 @@ class LimperDatabase {
 
       const whatsappMigration = await client.query<{ key: string }>(
         'SELECT key FROM app_meta WHERE key = $1',
-        ['whatsapp_steps_banner_seeded_v1']
+        [WHATSAPP_STEPS_MIGRATION]
       );
       if (whatsappMigration.rows.length === 0) {
-        const defaultWhatsappBanner = INITIAL_BANNERS.find(
-          (b) => b.id === 'banner-hero-whatsapp-steps' || b.theme === 'whatsapp_steps'
+        const banner = WHATSAPP_STEPS_BANNER;
+        const existing = await client.query<{ id: string }>(
+          "SELECT id FROM promo_banners WHERE id = $1 OR data->>'theme' = $2 LIMIT 1",
+          [banner.id, banner.theme]
         );
-        if (defaultWhatsappBanner) {
-          const existing = await client.query<{ id: string }>(
-            "SELECT id FROM promo_banners WHERE id = $1 OR data->>'theme' = 'whatsapp_steps' LIMIT 1",
-            [defaultWhatsappBanner.id]
+        if (existing.rows.length === 0) {
+          await client.query(
+            `INSERT INTO promo_banners (id, title, active, sort_order, data, updated_at)
+             VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
+             ON CONFLICT (id) DO NOTHING`,
+            [banner.id, banner.title, banner.active, banner.order, JSON.stringify(banner)]
           );
-          if (existing.rows.length === 0) {
-            await client.query(
-              `INSERT INTO promo_banners (id, title, active, sort_order, data, updated_at)
-               VALUES ($1, $2, $3, $4, $5::jsonb, NOW())
-               ON CONFLICT (id) DO NOTHING`,
-              [
-                defaultWhatsappBanner.id,
-                defaultWhatsappBanner.title,
-                Boolean(defaultWhatsappBanner.active),
-                defaultWhatsappBanner.order ?? 2,
-                JSON.stringify(defaultWhatsappBanner),
-              ]
-            );
-          }
         }
         await client.query(
           `INSERT INTO app_meta (key, value, updated_at)
            VALUES ($1, $2::jsonb, NOW())
            ON CONFLICT (key) DO NOTHING`,
           [
-            'whatsapp_steps_banner_seeded_v1',
+            WHATSAPP_STEPS_MIGRATION,
             JSON.stringify({ appliedAt: new Date().toISOString() }),
           ]
         );
@@ -490,29 +483,18 @@ class LimperDatabase {
               ? parsed.appliedMigrations
               : [],
           };
-          if (!this.localData.appliedMigrations?.includes('whatsapp_steps_banner_seeded_v1')) {
-            const defaultWhatsappBanner = INITIAL_BANNERS.find(
-              (b) => b.id === 'banner-hero-whatsapp-steps' || b.theme === 'whatsapp_steps'
-            );
+          if (!this.localData.appliedMigrations?.includes(WHATSAPP_STEPS_MIGRATION)) {
             if (
-              defaultWhatsappBanner &&
               !this.localData.banners.some(
                 (b) =>
                   b.id === 'banner-hero-whatsapp-steps' || b.theme === 'whatsapp_steps'
               )
             ) {
-              const existing = this.localData.banners;
-              this.localData.banners = [
-                existing[0],
-                defaultWhatsappBanner,
-                ...existing.slice(1),
-              ]
-                .filter(Boolean)
-                .map((b, idx) => ({ ...b, order: idx + 1 }));
+              this.localData.banners = [...this.localData.banners, WHATSAPP_STEPS_BANNER];
             }
             this.localData.appliedMigrations = [
               ...(this.localData.appliedMigrations || []),
-              'whatsapp_steps_banner_seeded_v1',
+              WHATSAPP_STEPS_MIGRATION,
             ];
             this.flushLocalStore();
           }
@@ -544,7 +526,7 @@ class LimperDatabase {
       sellerQuotes: [],
       sellerCustomProducts: [],
       monthlySalesGoals: [],
-      appliedMigrations: ['whatsapp_steps_banner_seeded_v1'],
+      appliedMigrations: [WHATSAPP_STEPS_MIGRATION],
     };
     this.seedCompletedAt = nowIso;
     this.flushLocalStore();

@@ -293,7 +293,7 @@ export const storageService = {
         (b) => b.id === 'banner-hero-whatsapp-steps'
       );
       const seedFlag = 'limper_mt_logistics_banner_seeded_v1';
-      const whatsappSeedFlag = 'limper_mt_whatsapp_steps_banner_seeded_v1';
+      const whatsappSeedFlag = 'limper_mt_whatsapp_steps_banner_seeded_v2';
       let nextBanners = loaded;
       let changed = false;
 
