@@ -82,7 +82,7 @@ export const WhatsAppStepsBannerSlide: React.FC<WhatsAppStepsBannerSlideProps> =
       {/* Left Narrative Column */}
       <div
         className={`lg:col-span-5 p-4 sm:py-7 ${
-          hasSliderArrows ? 'sm:pl-14 sm:pr-7' : 'sm:px-8'
+          hasSliderArrows ? 'sm:px-14 lg:pl-14 lg:pr-7' : 'sm:px-8'
         } flex flex-col justify-center gap-3 border-b lg:border-b-0 lg:border-r border-white/10`}
       >
         <div className="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-md bg-[#25D366]/15 border border-[#25D366]/35 text-[#4ADE80] font-mono text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider">
@@ -139,7 +139,7 @@ export const WhatsAppStepsBannerSlide: React.FC<WhatsAppStepsBannerSlideProps> =
       {/* Right Interactive 3-Step Flow Canvas */}
       <div
         className={`lg:col-span-7 bg-gradient-to-br from-[#FFFDF5] via-[#FFFBEB] to-[#FEF3C7] text-zinc-950 p-4 sm:py-6 ${
-          hasSliderArrows ? 'sm:pl-6 sm:pr-14' : 'sm:px-7'
+          hasSliderArrows ? 'sm:px-14 lg:pl-6 lg:pr-14' : 'sm:px-7'
         } flex flex-col justify-between gap-3.5`}
       >
         {/* Top Explanatory Strip */}

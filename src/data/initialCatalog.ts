@@ -701,16 +701,32 @@ export const WHATSAPP_STEPS_BANNER: PromoBanner = {
   id: 'banner-hero-whatsapp-steps',
   slot: 'hero_carousel',
   badge: 'PEDIDO FÁCIL NO WHATSAPP · 100% GRATUITO',
-  title: 'Escolha seus produtos e envie a lista pelo WhatsApp',
+  title: 'É simples: escolha seus produtos e envie a lista no WhatsApp sem custo algum',
   subtitle:
-    'Monte sua lista em segundos e receba atendimento da nossa equipe, sem pagamento antecipado.',
+    'Sem cadastro complicado e sem pagamento online obrigatório. Monte sua listagem em segundos e receba atendimento rápido direto no WhatsApp.',
   ctaText: 'Escolher Produtos no Catálogo',
+  secondaryCtaText: 'Enviar Lista no WhatsApp',
+  highlightNote: 'Sem taxa de envio · Sem compromisso · Varejo e Atacado',
+  steps: [
+    {
+      title: 'Adicione à Lista',
+      description: 'Toque em "+ Na Cesta" nos galões 5L, 2L ou kits que você precisa.',
+    },
+    {
+      title: 'Confira os Itens',
+      description: 'Revise quantidades na sua cesta sem pagar nada antecipado.',
+    },
+    {
+      title: 'Envie pelo WhatsApp',
+      description: 'Com 1 clique a listagem chega pronta para nossa equipe atender você.',
+    },
+  ],
   theme: 'whatsapp_steps',
   imageUrl: GENERATED_IMAGES.prodLavanderia,
   repeatInBottomSlider: true,
   featuredProductIds: [],
   active: true,
-  order: 6,
+  order: 2,
 };
 
 export const INITIAL_BANNERS: PromoBanner[] = [

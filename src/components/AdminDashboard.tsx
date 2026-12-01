@@ -2136,8 +2136,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setBannerTitle(banner.title);
     setBannerSubtitle(banner.subtitle);
     setBannerCtaText(banner.ctaText);
-    setBannerSecondaryCtaText(banner.secondaryCtaText || '');
-    setBannerHighlightNote(banner.highlightNote || '');
+    setBannerSecondaryCtaText(
+      banner.secondaryCtaText ||
+        (banner.theme === 'whatsapp_steps' ? 'Enviar Lista no WhatsApp' : '')
+    );
+    setBannerHighlightNote(
+      banner.highlightNote ||
+        (banner.theme === 'whatsapp_steps'
+          ? 'Sem taxa de envio · Sem compromisso · Varejo e Atacado'
+          : '')
+    );
     setBannerRepeatInBottomSlider(Boolean(banner.repeatInBottomSlider));
     setBannerSteps(
       banner.steps && banner.steps.length >= 3
@@ -7875,21 +7883,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <p className="text-xs text-zinc-500 line-clamp-2">
                               {b.subtitle}
                             </p>
-                            {b.repeatInBottomSlider && b.slot === 'hero_carousel' && (
-                              <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-800">
-                                ↻ Repete no Slider Inferior da Home
-                              </span>
-                            )}
-                            {b.theme === 'whatsapp_steps' && b.steps && b.steps.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {b.theme === 'whatsapp_steps' && (
+                                <span className="inline-block px-2 py-0.5 rounded-md bg-[#12141A] text-[#4ADE80] text-[10px] font-extrabold">
+                                  GUIA WHATSAPP · 3 PASSOS
+                                </span>
+                              )}
+                              {b.repeatInBottomSlider && b.slot === 'hero_carousel' && (
+                                <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-800">
+                                  ↻ Repete no Slider Inferior da Home
+                                </span>
+                              )}
+                            </div>
+                            {b.theme === 'whatsapp_steps' && (
                               <div className="flex flex-wrap gap-1.5 pt-0.5">
-                                {b.steps.slice(0, 3).map((st, sIdx) => (
-                                  <span
-                                    key={`${b.id}-step-${sIdx}`}
-                                    className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-[10px] font-bold text-zinc-800"
-                                  >
-                                    0{sIdx + 1}. {st.title}
-                                  </span>
-                                ))}
+                                {(b.steps && b.steps.length >= 3
+                                  ? b.steps
+                                  : DEFAULT_WHATSAPP_STEPS
+                                )
+                                  .slice(0, 3)
+                                  .map((st, sIdx) => (
+                                    <span
+                                      key={`${b.id}-step-${sIdx}`}
+                                      className="px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200 text-[10px] font-bold text-zinc-800"
+                                    >
+                                      0{sIdx + 1}. {st.title}
+                                    </span>
+                                  ))}
                               </div>
                             )}
                             <div>

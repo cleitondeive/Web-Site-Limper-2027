@@ -146,7 +146,7 @@ export const BottomBannerSlider: React.FC<BottomBannerSliderProps> = ({
         <div className="bg-gradient-to-r from-[#141416] via-[#1F2024] to-[#2B2E34] text-white grid grid-cols-1 lg:grid-cols-12 items-stretch">
           <div
             className={`lg:col-span-7 p-5 sm:py-9 ${
-              hasArrows ? 'sm:pl-14 sm:pr-8' : 'sm:p-10'
+              hasArrows ? 'sm:px-14 lg:pl-14 lg:pr-8' : 'sm:p-10'
             } flex flex-col justify-center space-y-4`}
           >
             <div className="inline-flex items-center gap-2 self-start px-3 py-1 rounded-md bg-[#FFBE00] text-zinc-950 text-xs font-extrabold uppercase tracking-wider">
@@ -207,7 +207,7 @@ export const BottomBannerSlider: React.FC<BottomBannerSliderProps> = ({
 
           <div
             className={`lg:col-span-5 h-full bg-[#FFBE00] p-5 sm:py-8 ${
-              hasArrows ? 'sm:pl-7 sm:pr-14' : 'sm:p-8'
+              hasArrows ? 'sm:px-14 lg:pl-7 lg:pr-14' : 'sm:p-8'
             } flex flex-col justify-between text-zinc-950`}
           >
             <div className="flex items-center justify-between gap-4">
