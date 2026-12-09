@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Command,
   DatabaseBackup,
+  FileImage,
   Gift,
   Megaphone,
   Package,
@@ -135,6 +136,20 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
         keywords: 'novo cupom desconto codigo promocional',
         onRun: () => {
           onQuickCreateCoupon();
+          onClose();
+        },
+      });
+    }
+    if (can('image_converter')) {
+      list.push({
+        id: 'quick-image-converter',
+        group: 'Ações Rápidas',
+        title: 'Converter Imagens para WebP (Lote)',
+        subtitle: 'Redimensionar (ex: 800×800), remover fundo e baixar otimizadas',
+        badge: 'Ferramenta',
+        keywords: 'conversor imagens webp jpg png lote sem fundo remover redimensionar 800x800 otimizar',
+        onRun: () => {
+          onNavigateTab('image_converter');
           onClose();
         },
       });
@@ -299,6 +314,8 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
 
   const getGroupIcon = (id: string, group: CommandPaletteAction['group']) => {
     if (id === 'quick-backup-vault') return <DatabaseBackup className="w-4 h-4" />;
+    if (id === 'quick-image-converter' || id === 'nav-image_converter')
+      return <FileImage className="w-4 h-4" />;
     if (id === 'quick-new-kit') return <Gift className="w-4 h-4" />;
     if (id === 'quick-new-banner') return <Megaphone className="w-4 h-4" />;
     if (id === 'quick-new-coupon') return <TicketPercent className="w-4 h-4" />;

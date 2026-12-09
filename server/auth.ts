@@ -157,6 +157,7 @@ export const ALL_ADMIN_TABS: AdminAppTab[] = [
   'kanban',
   'sales_summary',
   'products',
+  'image_converter',
   'seller_area',
   'kits',
   'banners',

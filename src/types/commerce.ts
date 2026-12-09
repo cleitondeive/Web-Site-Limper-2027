@@ -326,6 +326,7 @@ export type AdminAppTab =
   | 'sales_summary'
   | 'seller_area'
   | 'products'
+  | 'image_converter'
   | 'kits'
   | 'banners'
   | 'coupons'

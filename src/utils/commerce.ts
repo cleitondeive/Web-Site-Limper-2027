@@ -2651,6 +2651,7 @@ export const ALL_ADMIN_TABS: AdminAppTab[] = [
   'sales_summary',
   'seller_area',
   'products',
+  'image_converter',
   'kits',
   'banners',
   'coupons',
@@ -2704,6 +2705,13 @@ export const ADMIN_TAB_CATALOG: AdminTabCatalogEntry[] = [
     label: 'Produtos & Fotos',
     shortLabel: 'Produtos',
     description: 'Cadastro, preços, visibilidade, selos e galeria de fotos.',
+    group: 'Catálogo & Marketing',
+  },
+  {
+    id: 'image_converter',
+    label: 'Conversor de Imagens',
+    shortLabel: 'Conversor',
+    description: 'Converter fotos em lote ou individuais para WebP, ajustar tamanho e remover fundo.',
     group: 'Catálogo & Marketing',
   },
   {
@@ -2793,6 +2801,7 @@ export const ADMIN_ROLE_META: Record<AdminRoleLevel, AdminRoleMeta> = {
       'sales_summary',
       'seller_area',
       'products',
+      'image_converter',
       'kits',
       'banners',
       'coupons',
@@ -2827,7 +2836,7 @@ export const ADMIN_ROLE_META: Record<AdminRoleLevel, AdminRoleMeta> = {
     description:
       'Gerencia produtos, fotos, selos promocionais, kits, banners, cupons e categorias.',
     badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
-    defaultTabs: ['products', 'kits', 'banners', 'coupons', 'categories'],
+    defaultTabs: ['products', 'image_converter', 'kits', 'banners', 'coupons', 'categories'],
   },
   viewer: {
     level: 'viewer',

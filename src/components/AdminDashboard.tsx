@@ -25,6 +25,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileImage,
   FileText,
   FlaskConical,
   FolderKanban,
@@ -171,6 +172,7 @@ import {
 } from './CategoryIcon';
 import { DEFAULT_WHATSAPP_STEPS } from './WhatsAppStepsBannerSlide';
 import { AdminCommandPalette } from './AdminCommandPalette';
+import { AdminImageConverter } from './AdminImageConverter';
 import { AdminSalesSummary } from './AdminSalesSummary';
 import { AdminSecurityTab } from './AdminSecurityTab';
 import { AdminSellerArea } from './AdminSellerArea';
@@ -2990,6 +2992,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       shortLabel: 'Produtos',
       badge: products.length,
       icon: Package,
+    },
+    {
+      id: 'image_converter',
+      label: 'Conversor de Imagens',
+      shortLabel: 'Conversor',
+      icon: FileImage,
     },
     {
       id: 'seller_area',
@@ -9006,6 +9014,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
           )}
+
+          {/* TAB: CONVERSOR DE IMAGENS EM LOTE (WEBP + SEM FUNDO) */}
+          {activeTab === 'image_converter' && <AdminImageConverter />}
 
           {/* TAB: ÁREA DO VENDEDOR (ORÇAMENTOS COM PDF E WHATSAPP) */}
           {activeTab === 'seller_area' && (
