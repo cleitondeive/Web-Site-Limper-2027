@@ -101,7 +101,7 @@ export const DEFAULT_IMAGE_CONVERTER_SETTINGS: ImageConverterSettings = {
   sharpen: true,
   removeBackground: false,
   bgEngine: 'ai_precision',
-  aiModelQuality: 'isnet_fp16',
+  aiModelQuality: 'isnet_quint8',
   cutoutBackdrop: 'transparent',
   bgDetectionMode: 'auto',
   bgTolerance: 24,
@@ -132,6 +132,7 @@ export interface ConvertedImageResult {
   savingsPercent: number;
   removedBackground: boolean;
   usedAiEngine: boolean;
+  fallbackNotice: string | null;
   detectedBgHex: string | null;
   processingMs: number;
 }
@@ -269,10 +270,24 @@ async function loadAiBackgroundModule() {
   return aiModulePromise;
 }
 
+const IMGLY_CDN_PUBLIC_PATH =
+  'https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/';
+
+let preferredAiPublicPath: string | null = null;
+
+function getSameOriginAiPublicPath(): string | null {
+  if (typeof window === 'undefined' || !window.location?.origin) return null;
+  if (!window.location.origin.startsWith('http')) return null;
+  return `${window.location.origin}/api/bg-removal-assets/`;
+}
+
 /**
- * Runs client-side ISNet neural foreground segmentation on the image,
- * preserving delicate product silhouettes, white/translucent bottles,
- * labels, and complex lifestyle backgrounds (kitchens, tables, plants).
+ * Runs client-side ISNet neural foreground segmentation with automatic resilience:
+ * - Resizes neural input to <= 1024px (ISNet's native resolution) to prevent browser WASM OOM crashes,
+ *   then transfers the high-precision alpha mask back onto the crisp full-resolution canvas
+ * - Forces device='cpu' and proxyToWorker=false to avoid WebGPU driver and iframe worker crashes
+ * - Automatically retries via same-origin server proxy (/api/bg-removal-assets/) and lighter
+ *   isnet_quint8 model if direct CDN fetch is blocked by CORS/ad-blocker or runs out of memory
  */
 async function removeBackgroundWithAi(
   sourceCanvas: HTMLCanvasElement,
@@ -286,44 +301,141 @@ async function removeBackgroundWithAi(
 
   const { removeBackground } = await loadAiBackgroundModule();
 
-  // Pass a clean PNG blob of the working canvas so any input format (SVG, AVIF, WebP, JPG) works seamlessly
-  const inputBlob = await canvasToBlob(sourceCanvas, 'image/png', 1);
+  // Cap neural input at 1024px (ISNet's native tensor resolution) to keep WASM memory low & fast
+  const maxAiDim = 1024;
+  let aiInputCanvas = sourceCanvas;
+  if (Math.max(sourceCanvas.width, sourceCanvas.height) > maxAiDim) {
+    const scale = maxAiDim / Math.max(sourceCanvas.width, sourceCanvas.height);
+    aiInputCanvas = document.createElement('canvas');
+    aiInputCanvas.width = Math.max(1, Math.round(sourceCanvas.width * scale));
+    aiInputCanvas.height = Math.max(1, Math.round(sourceCanvas.height * scale));
+    const aiCtx = aiInputCanvas.getContext('2d');
+    if (aiCtx) {
+      aiCtx.imageSmoothingEnabled = true;
+      aiCtx.imageSmoothingQuality = 'high';
+      aiCtx.drawImage(sourceCanvas, 0, 0, aiInputCanvas.width, aiInputCanvas.height);
+    }
+  }
 
-  const cutoutBlob = await removeBackground(inputBlob, {
-    model: modelQuality,
-    output: {
-      format: 'image/png',
-      quality: 1,
+  // Pass a clean PNG blob of the working canvas so any input format (SVG, AVIF, WebP, JPG) works seamlessly
+  const inputBlob = await canvasToBlob(aiInputCanvas, 'image/png', 1);
+
+  const sameOriginPath = getSameOriginAiPublicPath();
+  const primaryPath = preferredAiPublicPath || IMGLY_CDN_PUBLIC_PATH;
+  const attempts: { publicPath: string; model: AiModelQuality; labelPrefix: string }[] = [
+    {
+      publicPath: primaryPath,
+      model: modelQuality,
+      labelPrefix: 'Baixando modelo IA (cacheado após 1ª vez)',
     },
-    progress: (key: string, current: number, total: number) => {
-      const pct =
-        total > 0 ? Math.max(0, Math.min(100, Math.round((current / total) * 100))) : undefined;
-      if (key.includes('fetch')) {
+  ];
+
+  // Add automatic recovery path (same-origin server proxy + lighter uint8 model if fp16 failed)
+  if (sameOriginPath && primaryPath !== sameOriginPath) {
+    attempts.push({
+      publicPath: sameOriginPath,
+      model: 'isnet_quint8',
+      labelPrefix: 'Reconectando modelo IA via servidor seguro',
+    });
+  } else if (modelQuality !== 'isnet_quint8') {
+    attempts.push({
+      publicPath: primaryPath,
+      model: 'isnet_quint8',
+      labelPrefix: 'Ajustando para modelo IA otimizado',
+    });
+  }
+
+  let cutoutBlob: Blob | null = null;
+  let lastError: unknown = null;
+
+  for (let idx = 0; idx < attempts.length; idx++) {
+    const attempt = attempts[idx];
+    try {
+      if (idx > 0) {
         onProgress?.({
           stage: 'ai_download',
-          label:
-            pct !== undefined
-              ? `Baixando modelo IA (cacheado após 1ª vez): ${pct}%`
-              : 'Baixando modelo IA...',
-          percent: pct,
-        });
-      } else {
-        onProgress?.({
-          stage: 'ai_segment',
-          label:
-            pct !== undefined
-              ? `Recortando produto com precisão IA: ${pct}%`
-              : 'Recortando produto com precisão IA...',
-          percent: pct,
+          label: `${attempt.labelPrefix}...`,
         });
       }
-    },
-  });
+
+      cutoutBlob = await removeBackground(inputBlob, {
+        publicPath: attempt.publicPath,
+        device: 'cpu',
+        proxyToWorker: false,
+        model: attempt.model,
+        output: {
+          format: 'image/png',
+          quality: 1,
+        },
+        progress: (key: string, current: number, total: number) => {
+          const pct =
+            total > 0
+              ? Math.max(0, Math.min(100, Math.round((current / total) * 100)))
+              : undefined;
+          if (key.includes('fetch')) {
+            onProgress?.({
+              stage: 'ai_download',
+              label:
+                pct !== undefined
+                  ? `${attempt.labelPrefix}: ${pct}%`
+                  : `${attempt.labelPrefix}...`,
+              percent: pct,
+            });
+          } else {
+            onProgress?.({
+              stage: 'ai_segment',
+              label:
+                pct !== undefined
+                  ? `Recortando produto com precisão IA: ${pct}%`
+                  : 'Recortando produto com precisão IA...',
+              percent: pct,
+            });
+          }
+        },
+      });
+
+      preferredAiPublicPath = attempt.publicPath;
+      break;
+    } catch (err) {
+      lastError = err;
+      console.warn(
+        `[ImageConverter] Tentativa IA ${idx + 1}/${attempts.length} (${attempt.model}) falhou:`,
+        err
+      );
+    }
+  }
+
+  if (!cutoutBlob) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Motor IA indisponível no navegador.');
+  }
 
   const { image: cutoutImg, width, height } = await decodeImageBlob(
     cutoutBlob,
     'recorte-ia.png'
   );
+
+  // If AI ran at native 1024px while sourceCanvas is higher res, apply the smooth neural alpha mask
+  // onto the crisp full-resolution sourceCanvas so packaging text stays razor-sharp
+  if (
+    aiInputCanvas !== sourceCanvas &&
+    (sourceCanvas.width !== width || sourceCanvas.height !== height)
+  ) {
+    const fullCanvas = document.createElement('canvas');
+    fullCanvas.width = sourceCanvas.width;
+    fullCanvas.height = sourceCanvas.height;
+    const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: true });
+    if (fullCtx) {
+      fullCtx.imageSmoothingEnabled = true;
+      fullCtx.imageSmoothingQuality = 'high';
+      fullCtx.drawImage(sourceCanvas, 0, 0);
+      fullCtx.globalCompositeOperation = 'destination-in';
+      fullCtx.drawImage(cutoutImg, 0, 0, fullCanvas.width, fullCanvas.height);
+      fullCtx.globalCompositeOperation = 'source-over';
+      return fullCanvas;
+    }
+  }
 
   const resultCanvas = document.createElement('canvas');
   resultCanvas.width = width;
@@ -1419,23 +1531,42 @@ export async function convertImageFile(
 
   const effectiveRemoveBg = settings.removeBackground;
   let usedAiEngine = false;
+  let fallbackNotice: string | null = null;
   let detectedBgHex: string | null = null;
 
   if (effectiveRemoveBg) {
     if (settings.bgEngine === 'ai_precision') {
-      workCanvas = await removeBackgroundWithAi(
-        workCanvas,
-        settings.aiModelQuality,
-        onProgress
-      );
-      workW = workCanvas.width;
-      workH = workCanvas.height;
-      onProgress?.({
-        stage: 'refining',
-        label: 'Refinando contornos e removendo serrilhado...',
-      });
-      refineAiCutoutCanvas(workCanvas);
-      usedAiEngine = true;
+      try {
+        workCanvas = await removeBackgroundWithAi(
+          workCanvas,
+          settings.aiModelQuality,
+          onProgress
+        );
+        workW = workCanvas.width;
+        workH = workCanvas.height;
+        onProgress?.({
+          stage: 'refining',
+          label: 'Refinando contornos e removendo serrilhado...',
+        });
+        refineAiCutoutCanvas(workCanvas);
+        usedAiEngine = true;
+      } catch (aiErr) {
+        // Automatic zero-crash fallback: seamlessly finish cutout locally using Edge-Aware Studio Engine
+        console.warn('[ImageConverter] Recorte IA indisponível; usando motor local de bordas:', aiErr);
+        onProgress?.({
+          stage: 'refining',
+          label: 'Aplicando recorte local automático de alta precisão...',
+        });
+        const bgResult = removeSolidBackgroundFromCanvas(
+          workCanvas,
+          settings.bgDetectionMode,
+          settings.bgTolerance,
+          settings.bgFeather
+        );
+        detectedBgHex = bgResult.detectedHex;
+        fallbackNotice =
+          'Recorte local automático aplicado (motor IA indisponível nesta rede/navegador).';
+      }
     } else {
       onProgress?.({
         stage: 'refining',
@@ -1637,6 +1768,7 @@ export async function convertImageFile(
     savingsPercent,
     removedBackground: effectiveRemoveBg,
     usedAiEngine,
+    fallbackNotice,
     detectedBgHex,
     processingMs: Math.max(1, Math.round(performance.now() - startedAt)),
   };

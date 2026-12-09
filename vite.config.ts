@@ -79,9 +79,10 @@ export default defineConfig(() => {
             },
             {
               // Product photos, banners & local static images for offline browsing
+              // Strictly match images only (never cache JS/WASM bundles in media cache)
               urlPattern: ({request, url}) =>
-                request.destination === 'image' ||
-                url.pathname.startsWith('/assets/'),
+                request.destination === 'image' &&
+                url.origin === self.location.origin,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'limper-media-cache',

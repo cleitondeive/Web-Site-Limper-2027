@@ -587,37 +587,47 @@ export const AdminImageConverter: React.FC = () => {
   };
 
   const handleToggleRemoveBackground = (checked: boolean) => {
-    setSettings((prev) => {
-      if (checked && prev.outputFormat === 'jpeg' && prev.cutoutBackdrop === 'transparent') {
-        setFeedbackNotice({
-          tone: 'neutral',
-          text: 'Formato ajustado para WebP para exportar com fundo transparente.',
-        });
-        return {
-          ...prev,
-          outputFormat: 'webp',
-          removeBackground: true,
-        };
-      }
-      return { ...prev, removeBackground: checked };
-    });
+    const needsWebpSwitch =
+      checked &&
+      settings.outputFormat === 'jpeg' &&
+      settings.cutoutBackdrop === 'transparent';
+
+    if (needsWebpSwitch) {
+      setFeedbackNotice({
+        tone: 'neutral',
+        text: 'Formato ajustado para WebP para exportar com fundo transparente.',
+      });
+    }
+
+    setSettings((prev) => ({
+      ...prev,
+      outputFormat:
+        checked && prev.outputFormat === 'jpeg' && prev.cutoutBackdrop === 'transparent'
+          ? 'webp'
+          : prev.outputFormat,
+      removeBackground: checked,
+    }));
   };
 
   const handleCutoutBackdropChange = (backdrop: CutoutBackdropMode) => {
-    setSettings((prev) => {
-      if (backdrop === 'transparent' && prev.outputFormat === 'jpeg') {
-        setFeedbackNotice({
-          tone: 'neutral',
-          text: 'Formato ajustado para WebP para suportar fundo transparente.',
-        });
-        return {
-          ...prev,
-          outputFormat: 'webp',
-          cutoutBackdrop: backdrop,
-        };
-      }
-      return { ...prev, cutoutBackdrop: backdrop };
-    });
+    const needsWebpSwitch =
+      backdrop === 'transparent' && settings.outputFormat === 'jpeg';
+
+    if (needsWebpSwitch) {
+      setFeedbackNotice({
+        tone: 'neutral',
+        text: 'Formato ajustado para WebP para suportar fundo transparente.',
+      });
+    }
+
+    setSettings((prev) => ({
+      ...prev,
+      outputFormat:
+        backdrop === 'transparent' && prev.outputFormat === 'jpeg'
+          ? 'webp'
+          : prev.outputFormat,
+      cutoutBackdrop: backdrop,
+    }));
   };
 
   const stats = useMemo(() => {
@@ -1212,8 +1222,8 @@ export const AdminImageConverter: React.FC = () => {
                     <div className="grid grid-cols-2 gap-1.5">
                       {(
                         [
-                          { id: 'isnet_fp16', label: 'Alta Precisão' },
-                          { id: 'isnet_quint8', label: 'Lote Rápido' },
+                          { id: 'isnet_quint8', label: 'Padrão Rápido' },
+                          { id: 'isnet_fp16', label: 'Máxima Precisão' },
                         ] as { id: AiModelQuality; label: string }[]
                       ).map((q) => (
                         <button
@@ -1727,6 +1737,12 @@ export const AdminImageConverter: React.FC = () => {
                           </>
                         )}
                       </div>
+
+                      {item.result?.fallbackNotice && (
+                        <p className="text-[11px] text-amber-700 font-medium">
+                          {item.result.fallbackNotice}
+                        </p>
+                      )}
 
                       {item.errorMessage && (
                         <p className="text-xs text-[#E3262E] font-medium">

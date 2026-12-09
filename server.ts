@@ -70,6 +70,39 @@ function registerApiRoutes(app: express.Express): void {
     }
   });
 
+  // 1b. Same-origin fallback proxy for client-side ISNet background-removal assets
+  // Strictly allowlists flat filenames from @imgly/background-removal-data so ad-blockers/CORS never break cutout
+  app.get('/api/bg-removal-assets/:assetName', async (req: Request, res: Response) => {
+    try {
+      const assetName = String(req.params.assetName || '');
+      if (!/^[a-zA-Z0-9._-]{1,128}$/.test(assetName) || assetName.includes('..')) {
+        res.status(400).json({ error: 'Recurso inválido.' });
+        return;
+      }
+      const upstreamUrl = `https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/${encodeURIComponent(assetName)}`;
+      const upstream = await fetch(upstreamUrl, {
+        headers: { Accept: '*/*' },
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: 'Não foi possível obter recurso de recorte.' });
+        return;
+      }
+      const contentType =
+        upstream.headers.get('content-type') || 'application/octet-stream';
+      const contentLength = upstream.headers.get('content-length');
+      res.setHeader('Content-Type', contentType);
+      if (contentLength) {
+        res.setHeader('Content-Length', contentLength);
+      }
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      const arrayBuf = await upstream.arrayBuffer();
+      res.status(200).send(Buffer.from(arrayBuf));
+    } catch (err) {
+      console.error('[API] GET /api/bg-removal-assets failed:', err);
+      res.status(502).json({ error: 'Falha ao buscar recurso de recorte IA.' });
+    }
+  });
+
   // 2. Public Storefront Bootstrap (only public catalog & store settings — zero PII or admin secrets)
   app.get('/api/storefront/bootstrap', async (_req: Request, res: Response) => {
     try {
