@@ -5483,12 +5483,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 'Rende até 50 Litros',
                                 'Diluição 1:10 até 1:50',
                                 'Pronto Uso · Alta Ação',
+                                'Galão Econômico',
+                                'Fabricação Própria',
+                                'Super Concentrado',
+                                'Uso Doméstico & Profissional',
+                                'Perfume de Longa Duração',
+                                'Ação Desengordurante Pesada',
+                                'Linha Automotiva',
+                                'Ideal para Lavanderia',
+                                'Fórmula Biodegradável',
+                                'Pacote Econômico · Atacado',
                               ].map((hint) => (
                                 <button
                                   key={hint}
                                   type="button"
                                   onClick={() => setProdDilution(hint)}
-                                  className={`px-2 py-0.5 rounded-md border text-[11px] cursor-pointer transition-colors ${
+                                  className={`px-2 py-0.5 rounded-md border text-[11px] whitespace-nowrap cursor-pointer transition-colors ${
                                     prodDilution === hint
                                       ? 'bg-[#FFFBEB] border-[#FFBE00] text-zinc-950 font-bold'
                                       : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
