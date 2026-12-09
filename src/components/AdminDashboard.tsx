@@ -5485,6 +5485,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 'Pronto Uso · Alta Ação',
                                 'Galão Econômico',
                                 'Fabricação Própria',
+                                'Uso em Geral',
                                 'Super Concentrado',
                                 'Uso Doméstico & Profissional',
                                 'Perfume de Longa Duração',
