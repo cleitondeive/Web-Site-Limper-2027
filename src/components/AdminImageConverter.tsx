@@ -94,6 +94,10 @@ export const AdminImageConverter: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const itemsRef = useRef<QueueImageItem[]>([]);
   itemsRef.current = items;
+  const lockedAspectRatioRef = useRef<number>(
+    DEFAULT_IMAGE_CONVERTER_SETTINGS.width /
+      DEFAULT_IMAGE_CONVERTER_SETTINGS.height
+  );
 
   const currentSignature = useMemo(
     () => serializeSettings(settings),
@@ -453,13 +457,13 @@ export const AdminImageConverter: React.FC = () => {
   const handleWidthChange = (raw: string) => {
     const parsed = Math.max(0, Math.min(4096, Number.parseInt(raw || '0', 10) || 0));
     setSettings((prev) => {
-      if (prev.lockAspect && prev.width > 0 && prev.height > 0 && parsed > 0) {
-        const ratio = prev.height / prev.width;
+      if (prev.lockAspect && parsed > 0) {
+        const ratio = lockedAspectRatioRef.current || 1;
         return {
           ...prev,
           resizeMode: prev.resizeMode === 'original' ? 'contain' : prev.resizeMode,
           width: parsed,
-          height: Math.max(32, Math.min(4096, Math.round(parsed * ratio))),
+          height: Math.max(1, Math.min(4096, Math.round(parsed / ratio))),
         };
       }
       return {
@@ -473,13 +477,13 @@ export const AdminImageConverter: React.FC = () => {
   const handleHeightChange = (raw: string) => {
     const parsed = Math.max(0, Math.min(4096, Number.parseInt(raw || '0', 10) || 0));
     setSettings((prev) => {
-      if (prev.lockAspect && prev.width > 0 && prev.height > 0 && parsed > 0) {
-        const ratio = prev.width / prev.height;
+      if (prev.lockAspect && parsed > 0) {
+        const ratio = lockedAspectRatioRef.current || 1;
         return {
           ...prev,
           resizeMode: prev.resizeMode === 'original' ? 'contain' : prev.resizeMode,
           height: parsed,
-          width: Math.max(32, Math.min(4096, Math.round(parsed * ratio))),
+          width: Math.max(1, Math.min(4096, Math.round(parsed * ratio))),
         };
       }
       return {
@@ -487,6 +491,15 @@ export const AdminImageConverter: React.FC = () => {
         resizeMode: prev.resizeMode === 'original' ? 'contain' : prev.resizeMode,
         height: parsed,
       };
+    });
+  };
+
+  const handleDimensionBlur = () => {
+    setSettings((prev) => {
+      const safeW = Math.max(32, Math.min(4096, prev.width || 800));
+      const safeH = Math.max(32, Math.min(4096, prev.height || 800));
+      if (safeW === prev.width && safeH === prev.height) return prev;
+      return { ...prev, width: safeW, height: safeH };
     });
   };
 
@@ -674,7 +687,12 @@ export const AdminImageConverter: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setSettings(DEFAULT_IMAGE_CONVERTER_SETTINGS)}
+              onClick={() => {
+                lockedAspectRatioRef.current =
+                  DEFAULT_IMAGE_CONVERTER_SETTINGS.width /
+                  DEFAULT_IMAGE_CONVERTER_SETTINGS.height;
+                setSettings(DEFAULT_IMAGE_CONVERTER_SETTINGS);
+              }}
               className="text-[11px] font-bold text-zinc-500 hover:text-zinc-950 inline-flex items-center gap-1 cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
@@ -753,7 +771,10 @@ export const AdminImageConverter: React.FC = () => {
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      if (preset.resizeMode !== 'original' && preset.height > 0) {
+                        lockedAspectRatioRef.current = preset.width / preset.height;
+                      }
                       setSettings((prev) => ({
                         ...prev,
                         resizeMode: preset.resizeMode,
@@ -765,8 +786,8 @@ export const AdminImageConverter: React.FC = () => {
                           preset.resizeMode === 'original'
                             ? prev.height
                             : preset.height,
-                      }))
-                    }
+                      }));
+                    }}
                     className={`text-left px-3 py-2 rounded-xl border transition-colors cursor-pointer ${
                       isSelected
                         ? 'border-zinc-950 bg-zinc-950 text-white'
@@ -807,6 +828,7 @@ export const AdminImageConverter: React.FC = () => {
                       step={10}
                       value={settings.width || ''}
                       onChange={(e) => handleWidthChange(e.target.value)}
+                      onBlur={handleDimensionBlur}
                       className="w-full h-10 px-3 rounded-xl border border-zinc-300 bg-white font-mono text-sm font-bold text-zinc-950 tabular-nums focus:outline-none focus:border-zinc-950"
                     />
                   </div>
@@ -814,10 +836,16 @@ export const AdminImageConverter: React.FC = () => {
                   <button
                     type="button"
                     onClick={() =>
-                      setSettings((prev) => ({
-                        ...prev,
-                        lockAspect: !prev.lockAspect,
-                      }))
+                      setSettings((prev) => {
+                        const nextLocked = !prev.lockAspect;
+                        if (nextLocked && prev.width > 0 && prev.height > 0) {
+                          lockedAspectRatioRef.current = prev.width / prev.height;
+                        }
+                        return {
+                          ...prev,
+                          lockAspect: nextLocked,
+                        };
+                      })
                     }
                     title={
                       settings.lockAspect
@@ -853,6 +881,7 @@ export const AdminImageConverter: React.FC = () => {
                       step={10}
                       value={settings.height || ''}
                       onChange={(e) => handleHeightChange(e.target.value)}
+                      onBlur={handleDimensionBlur}
                       className="w-full h-10 px-3 rounded-xl border border-zinc-300 bg-white font-mono text-sm font-bold text-zinc-950 tabular-nums focus:outline-none focus:border-zinc-950"
                     />
                   </div>
