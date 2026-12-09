@@ -2,7 +2,13 @@ export type ImageOutputFormat = 'webp' | 'png' | 'jpeg';
 
 export type ImageResizeMode = 'contain' | 'cover' | 'fit_max' | 'original';
 
+export type BackgroundRemovalEngine = 'ai_precision' | 'studio_solid';
+
+export type AiModelQuality = 'isnet_fp16' | 'isnet_quint8';
+
 export type BackgroundDetectionMode = 'auto' | 'white';
+
+export type CutoutBackdropMode = 'transparent' | 'studio_white';
 
 export interface ImageConverterSettings {
   outputFormat: ImageOutputFormat;
@@ -10,14 +16,18 @@ export interface ImageConverterSettings {
   width: number;
   height: number;
   lockAspect: boolean;
-  quality: number; // 50..100
+  quality: number; // 55..100
+  sharpen: boolean; // subtle studio unsharp mask after downscale
   removeBackground: boolean;
+  bgEngine: BackgroundRemovalEngine;
+  aiModelQuality: AiModelQuality;
+  cutoutBackdrop: CutoutBackdropMode;
   bgDetectionMode: BackgroundDetectionMode;
-  bgTolerance: number; // 8..85
-  bgFeather: boolean;
+  bgTolerance: number; // 8..75 (used in studio_solid mode)
+  bgFeather: boolean; // smooth edges & halo cleanup
   autoCenterCutout: boolean;
   paddingPercent: number; // 0..16
-  opaqueFillColor: string; // used when output is jpeg or removeBackground=false on contain
+  opaqueFillColor: string;
 }
 
 export interface DimensionPreset {
@@ -86,15 +96,25 @@ export const DEFAULT_IMAGE_CONVERTER_SETTINGS: ImageConverterSettings = {
   width: 800,
   height: 800,
   lockAspect: true,
-  quality: 86,
+  quality: 88,
+  sharpen: true,
   removeBackground: false,
+  bgEngine: 'ai_precision',
+  aiModelQuality: 'isnet_fp16',
+  cutoutBackdrop: 'transparent',
   bgDetectionMode: 'auto',
-  bgTolerance: 30,
+  bgTolerance: 24,
   bgFeather: true,
   autoCenterCutout: true,
-  paddingPercent: 4,
+  paddingPercent: 5,
   opaqueFillColor: '#FFFFFF',
 };
+
+export interface ConversionProgressInfo {
+  stage: 'decoding' | 'ai_download' | 'ai_segment' | 'refining' | 'encoding';
+  label: string;
+  percent?: number;
+}
 
 export interface ConvertedImageResult {
   blob: Blob;
@@ -109,6 +129,7 @@ export interface ConvertedImageResult {
   convertedBytes: number;
   savingsPercent: number;
   removedBackground: boolean;
+  usedAiEngine: boolean;
   detectedBgHex: string | null;
   processingMs: number;
 }
@@ -141,32 +162,34 @@ export function sanitizeOutputFileName(
   outHeight: number
 ): string {
   const withoutExt = originalName.replace(/\.[^/.]+$/, '').trim() || 'imagem';
-  const slug = withoutExt
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64) || 'imagem';
+  const slug =
+    withoutExt
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'imagem';
 
   const ext = getExtensionForFormat(settings.outputFormat);
   const dimSuffix =
     settings.resizeMode === 'original' ? '' : `-${outWidth}x${outHeight}`;
-  const bgSuffix =
-    settings.removeBackground && settings.outputFormat !== 'jpeg'
-      ? '-sem-fundo'
-      : '';
+  const bgSuffix = settings.removeBackground
+    ? settings.cutoutBackdrop === 'studio_white' || settings.outputFormat === 'jpeg'
+      ? '-fundo-branco'
+      : '-sem-fundo'
+    : '';
 
   return `${slug}${dimSuffix}${bgSuffix}.${ext}`;
 }
 
-export function decodeImageFile(file: File): Promise<{
+export function decodeImageBlob(blob: Blob, label = 'imagem'): Promise<{
   image: HTMLImageElement;
   width: number;
   height: number;
 }> {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => {
@@ -183,12 +206,20 @@ export function decodeImageFile(file: File): Promise<{
       URL.revokeObjectURL(url);
       reject(
         new Error(
-          `Não foi possível ler "${file.name}". Verifique se o arquivo é uma imagem válida.`
+          `Não foi possível ler "${label}". Verifique se o arquivo é uma imagem válida.`
         )
       );
     };
     img.src = url;
   });
+}
+
+export function decodeImageFile(file: File): Promise<{
+  image: HTMLImageElement;
+  width: number;
+  height: number;
+}> {
+  return decodeImageBlob(file, file.name);
 }
 
 function rgbToHex(r: number, g: number, b: number): string {
@@ -222,9 +253,234 @@ function colorDistance(
   return Math.sqrt(distSq);
 }
 
+// ============================================================================
+// NEURAL AI BACKGROUND REMOVAL (@imgly/background-removal - ISNet ONNX)
+// ============================================================================
+
+let aiModulePromise: Promise<typeof import('@imgly/background-removal')> | null =
+  null;
+
+async function loadAiBackgroundModule() {
+  if (!aiModulePromise) {
+    aiModulePromise = import('@imgly/background-removal');
+  }
+  return aiModulePromise;
+}
+
 /**
- * Samples the border pixels (corners + perimeter) to identify the dominant backdrop color.
+ * Runs client-side ISNet neural foreground segmentation on the image,
+ * preserving delicate product silhouettes, white/translucent bottles,
+ * labels, and complex lifestyle backgrounds (kitchens, tables, plants).
  */
+async function removeBackgroundWithAi(
+  sourceCanvas: HTMLCanvasElement,
+  modelQuality: AiModelQuality,
+  onProgress?: (info: ConversionProgressInfo) => void
+): Promise<HTMLCanvasElement> {
+  onProgress?.({
+    stage: 'ai_download',
+    label: 'Inicializando motor de recorte IA...',
+  });
+
+  const { removeBackground } = await loadAiBackgroundModule();
+
+  // Pass a clean PNG blob of the working canvas so any input format (SVG, AVIF, WebP, JPG) works seamlessly
+  const inputBlob = await canvasToBlob(sourceCanvas, 'image/png', 1);
+
+  const cutoutBlob = await removeBackground(inputBlob, {
+    model: modelQuality,
+    output: {
+      format: 'image/png',
+      quality: 1,
+    },
+    progress: (key: string, current: number, total: number) => {
+      const pct =
+        total > 0 ? Math.max(0, Math.min(100, Math.round((current / total) * 100))) : undefined;
+      if (key.includes('fetch')) {
+        onProgress?.({
+          stage: 'ai_download',
+          label:
+            pct !== undefined
+              ? `Baixando modelo IA (cacheado após 1ª vez): ${pct}%`
+              : 'Baixando modelo IA...',
+          percent: pct,
+        });
+      } else {
+        onProgress?.({
+          stage: 'ai_segment',
+          label:
+            pct !== undefined
+              ? `Recortando produto com precisão IA: ${pct}%`
+              : 'Recortando produto com precisão IA...',
+          percent: pct,
+        });
+      }
+    },
+  });
+
+  const { image: cutoutImg, width, height } = await decodeImageBlob(
+    cutoutBlob,
+    'recorte-ia.png'
+  );
+
+  const resultCanvas = document.createElement('canvas');
+  resultCanvas.width = width;
+  resultCanvas.height = height;
+  const ctx = resultCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('Contexto gráfico indisponível para o recorte IA.');
+  }
+  ctx.drawImage(cutoutImg, 0, 0, width, height);
+  return resultCanvas;
+}
+
+/**
+ * Studio alpha-channel refinement for AI cutouts:
+ * - Removes faint ghostly haze (alpha < 14 -> 0) and solidifies near-opaque interior (alpha > 246 -> 255)
+ * - Removes isolated tiny floating noise specks outside the main foreground
+ * - Applies gentle anti-aliased edge smoothing without eating product silhouettes
+ */
+function refineAiCutoutCanvas(
+  canvas: HTMLCanvasElement,
+  polishEdges: boolean
+): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const { width, height } = canvas;
+  if (width < 4 || height < 4) return;
+
+  const imageData = ctx.getImageData(0, 0, width, height);
+  const data = imageData.data;
+  const total = width * height;
+
+  // 1. Clean alpha curve: eliminate near-zero background haze & solidify interior
+  for (let p = 0; p < total; p++) {
+    const aIdx = p * 4 + 3;
+    const a = data[aIdx];
+    if (a <= 14) {
+      data[aIdx] = 0;
+    } else if (a >= 244) {
+      data[aIdx] = 255;
+    } else if (polishEdges) {
+      // Gentle S-curve contrast on semi-transparent fringe for crisp product borders
+      const t = (a - 14) / (244 - 14);
+      const curved = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      data[aIdx] = Math.round(curved * 255);
+    }
+  }
+
+  // 2. Remove tiny isolated stray islands (< 0.12% of image area) so there are never random floating pixels
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  const minIslandPixels = Math.max(24, Math.round(total * 0.0012));
+
+  for (let start = 0; start < total; start++) {
+    if (visited[start] || data[start * 4 + 3] < 24) continue;
+
+    let head = 0;
+    let tail = 0;
+    visited[start] = 1;
+    queue[tail++] = start;
+
+    while (head < tail) {
+      const curr = queue[head++];
+      const cx = curr % width;
+      const cy = (curr - cx) / width;
+
+      const tryVisit = (n: number) => {
+        if (!visited[n] && data[n * 4 + 3] >= 24) {
+          visited[n] = 1;
+          queue[tail++] = n;
+        }
+      };
+
+      if (cx > 0) tryVisit(curr - 1);
+      if (cx < width - 1) tryVisit(curr + 1);
+      if (cy > 0) tryVisit(curr - width);
+      if (cy < height - 1) tryVisit(curr + width);
+    }
+
+    if (tail < minIslandPixels) {
+      for (let i = 0; i < tail; i++) {
+        data[queue[i] * 4 + 3] = 0;
+      }
+    }
+  }
+
+  // 2.5. Solidify enclosed interior product regions (e.g. white coconut cavity, translucent bottles, white labels)
+  // while keeping genuine exterior transparency and completely empty handle cutouts (alpha < 45) open
+  const exterior = new Uint8Array(total);
+  let extHead = 0;
+  let extTail = 0;
+
+  const seedExterior = (p: number) => {
+    if (exterior[p] === 0 && data[p * 4 + 3] < 110) {
+      exterior[p] = 1;
+      queue[extTail++] = p;
+    }
+  };
+
+  for (let x = 0; x < width; x++) {
+    seedExterior(x);
+    seedExterior((height - 1) * width + x);
+  }
+  for (let y = 1; y < height - 1; y++) {
+    seedExterior(y * width);
+    seedExterior(y * width + (width - 1));
+  }
+
+  while (extHead < extTail) {
+    const curr = queue[extHead++];
+    const cx = curr % width;
+    const cy = (curr - cx) / width;
+    if (cx > 0) seedExterior(curr - 1);
+    if (cx < width - 1) seedExterior(curr + 1);
+    if (cy > 0) seedExterior(curr - width);
+    if (cy < height - 1) seedExterior(curr + width);
+  }
+
+  for (let p = 0; p < total; p++) {
+    if (exterior[p] === 0) {
+      const a = data[p * 4 + 3];
+      if (a >= 45 && a < 255) {
+        data[p * 4 + 3] = 255;
+      }
+    }
+  }
+
+  // 3. Soft 3x3 edge-only alpha anti-aliasing (only touches semi-transparent perimeter pixels)
+  if (polishEdges) {
+    const alphaSnap = new Uint8ClampedArray(total);
+    for (let p = 0; p < total; p++) {
+      alphaSnap[p] = data[p * 4 + 3];
+    }
+
+    for (let y = 1; y < height - 1; y++) {
+      const row = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const p = row + x;
+        const a = alphaSnap[p];
+        if (a === 0 || a === 255) continue;
+
+        const smoothed =
+          (a * 4 +
+            alphaSnap[p - 1] +
+            alphaSnap[p + 1] +
+            alphaSnap[p - width] +
+            alphaSnap[p + width]) /
+          8;
+        data[p * 4 + 3] = Math.round(smoothed);
+      }
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+}
+
+// ============================================================================
+// FAST EDGE-AWARE STUDIO BACKGROUND REMOVAL (SOLID / WHITE BACKGROUNDS)
+// ============================================================================
+
 function sampleDominantBorderColor(
   data: Uint8ClampedArray,
   width: number,
@@ -247,7 +503,6 @@ function sampleDominantBorderColor(
     const r = data[idx];
     const g = data[idx + 1];
     const b = data[idx + 2];
-    // 16-level quantization per channel to group slight studio gradients together
     const key = `${r >> 4}-${g >> 4}-${b >> 4}`;
     const existing = buckets.get(key);
     if (existing) {
@@ -271,21 +526,12 @@ function sampleDominantBorderColor(
   for (let x = 0; x < width; x += stepX) {
     samplePixel(x, 0, 1);
     samplePixel(x, height - 1, 1);
-    if (height > 6) {
-      samplePixel(x, 2, 1);
-      samplePixel(x, height - 3, 1);
-    }
   }
   for (let y = 0; y < height; y += stepY) {
     samplePixel(0, y, 1);
     samplePixel(width - 1, y, 1);
-    if (width > 6) {
-      samplePixel(2, y, 1);
-      samplePixel(width - 3, y, 1);
-    }
   }
 
-  // Extra weight for the 4 corners (classic product photography background anchors)
   const cornerMargin = Math.min(8, Math.floor(Math.min(width, height) / 10));
   const corners = [
     [0, 0],
@@ -323,11 +569,47 @@ function sampleDominantBorderColor(
 }
 
 /**
- * Removes background using edge-connected flood-fill from image borders
- * so internal white details (e.g., product labels) remain intact.
- * Includes anti-aliased edge feathering and halo color decontamination.
+ * Computes a Sobel gradient magnitude map so solid-background flood-fill
+ * respects crisp object boundaries (preventing leaks into light-colored bottles).
  */
-function removeBackgroundFromCanvas(
+function computeEdgeGradientMap(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint8Array {
+  const total = width * height;
+  const lum = new Uint8Array(total);
+  for (let p = 0; p < total; p++) {
+    const i = p * 4;
+    lum[p] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+  }
+
+  const grad = new Uint8Array(total);
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const p = row + x;
+      const gx =
+        -lum[p - width - 1] +
+        lum[p - width + 1] -
+        2 * lum[p - 1] +
+        2 * lum[p + 1] -
+        lum[p + width - 1] +
+        lum[p + width + 1];
+      const gy =
+        -lum[p - width - 1] -
+        2 * lum[p - width] -
+        lum[p - width + 1] +
+        lum[p + width - 1] +
+        2 * lum[p + width] +
+        lum[p + width + 1];
+      grad[p] = Math.min(255, Math.round(Math.sqrt(gx * gx + gy * gy) * 0.25));
+    }
+  }
+  return grad;
+}
+
+function removeSolidBackgroundFromCanvas(
   sourceCanvas: HTMLCanvasElement,
   mode: BackgroundDetectionMode,
   tolerance: number,
@@ -345,7 +627,6 @@ function removeBackgroundFromCanvas(
   const totalPixels = width * height;
 
   const sampled = sampleDominantBorderColor(data, width, height);
-  // If image border is already predominantly transparent, preserve existing cutout
   if (sampled.opaqueBorderRatio < 0.08) {
     return { detectedHex: null };
   }
@@ -354,12 +635,13 @@ function removeBackgroundFromCanvas(
   const bgG = mode === 'white' ? 255 : sampled.g;
   const bgB = mode === 'white' ? 255 : sampled.b;
 
-  // Map UI tolerance (8..85) to perceptual RGB distance threshold
-  const primaryThreshold = Math.max(8, Math.min(125, tolerance * 1.35));
-  const softOuterThreshold = primaryThreshold + (feather ? 24 : 6);
-  const neighborStepThreshold = Math.max(10, primaryThreshold * 0.42);
+  const gradMap = computeEdgeGradientMap(data, width, height);
 
-  // 0 = unvisited, 1 = confirmed background, 2 = visited foreground
+  const primaryThreshold = Math.max(8, Math.min(95, tolerance * 1.15));
+  const softOuterThreshold = primaryThreshold + (feather ? 20 : 6);
+  const neighborStepThreshold = Math.max(8, primaryThreshold * 0.34);
+  const edgeBarrier = Math.max(18, 42 - tolerance * 0.22);
+
   const state = new Uint8Array(totalPixels);
   const queue = new Int32Array(totalPixels);
   let qHead = 0;
@@ -374,12 +656,9 @@ function removeBackgroundFromCanvas(
     const b = data[i + 2];
 
     if (mode === 'white') {
-      // High luminance + low saturation check for light studio white backgrounds
-      const minC = Math.min(r, g, b);
-      const maxC = Math.max(r, g, b);
-      const chroma = maxC - minC;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
       const dist = colorDistance(r, g, b, 255, 255, 255);
-      return dist <= threshold && chroma <= Math.max(22, threshold * 0.72);
+      return dist <= threshold && chroma <= Math.max(18, threshold * 0.65);
     }
 
     return colorDistance(r, g, b, bgR, bgG, bgB) <= threshold;
@@ -388,7 +667,7 @@ function removeBackgroundFromCanvas(
   const tryEnqueueBorder = (x: number, y: number) => {
     const pIdx = y * width + x;
     if (state[pIdx] !== 0) return;
-    if (matchesBackground(pIdx, primaryThreshold * 1.08)) {
+    if (matchesBackground(pIdx, primaryThreshold)) {
       state[pIdx] = 1;
       queue[qTail++] = pIdx;
     }
@@ -403,7 +682,6 @@ function removeBackgroundFromCanvas(
     tryEnqueueBorder(width - 1, y);
   }
 
-  // Edge-connected BFS flood fill
   while (qHead < qTail) {
     const curr = queue[qHead++];
     const cx = curr % width;
@@ -413,16 +691,20 @@ function removeBackgroundFromCanvas(
     const cg = data[ci + 1];
     const cb = data[ci + 2];
 
-    // 4-connected neighbors
     const checkNeighbor = (nx: number, ny: number) => {
       const nIdx = ny * width + nx;
       if (state[nIdx] !== 0) return;
 
       const ni = nIdx * 4;
-      const na = data[ni + 3];
-      if (na < 18) {
+      if (data[ni + 3] < 18) {
         state[nIdx] = 1;
         queue[qTail++] = nIdx;
+        return;
+      }
+
+      // Stop flood fill at sharp object edges
+      if (gradMap[nIdx] >= edgeBarrier) {
+        state[nIdx] = 2;
         return;
       }
 
@@ -434,14 +716,9 @@ function removeBackgroundFromCanvas(
 
       const ok =
         mode === 'white'
-          ? matchesBackground(nIdx, primaryThreshold) ||
-            (distBg <= primaryThreshold * 1.25 &&
-              distStep <= neighborStepThreshold &&
-              Math.max(nr, ng, nb) - Math.min(nr, ng, nb) <=
-                Math.max(24, primaryThreshold * 0.7))
-          : distBg <= primaryThreshold ||
-            (distBg <= primaryThreshold * 1.28 &&
-              distStep <= neighborStepThreshold);
+          ? matchesBackground(nIdx, primaryThreshold) &&
+            distStep <= neighborStepThreshold * 1.4
+          : distBg <= primaryThreshold && distStep <= neighborStepThreshold * 1.4;
 
       if (ok) {
         state[nIdx] = 1;
@@ -457,14 +734,12 @@ function removeBackgroundFromCanvas(
     if (cy < height - 1) checkNeighbor(cx, cy + 1);
   }
 
-  // Zero out confirmed background pixels
   for (let p = 0; p < totalPixels; p++) {
     if (state[p] === 1) {
       data[p * 4 + 3] = 0;
     }
   }
 
-  // Smooth anti-aliased edge feathering + subtle halo decontamination (2 passes on boundary)
   if (feather) {
     const boundaryPixels: number[] = [];
     for (let y = 1; y < height - 1; y++) {
@@ -472,7 +747,6 @@ function removeBackgroundFromCanvas(
       for (let x = 1; x < width - 1; x++) {
         const p = rowOffset + x;
         if (state[p] === 1) continue;
-        // Check if adjacent to a removed background pixel
         if (
           state[p - 1] === 1 ||
           state[p + 1] === 1 ||
@@ -490,64 +764,15 @@ function removeBackgroundFromCanvas(
       const i = p * 4;
       const a = data[i + 3];
       if (a === 0) continue;
-
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const dist = colorDistance(r, g, b, bgR, bgG, bgB);
-
+      const dist = colorDistance(data[i], data[i + 1], data[i + 2], bgR, bgG, bgB);
       if (dist < softOuterThreshold) {
         const factor = Math.max(
           0,
           Math.min(1, (dist - primaryThreshold * 0.65) / span)
         );
-        // Smoothstep curve for natural edges
         const smoothAlpha = factor * factor * (3 - 2 * factor);
-        const newAlpha = Math.round(a * smoothAlpha);
-        data[i + 3] = newAlpha;
-
-        // Subtle color decontamination to avoid white fringe on dark surfaces
-        if (smoothAlpha > 0.12 && smoothAlpha < 0.92) {
-          const inv = 1 / smoothAlpha;
-          const decontamStrength = 0.55;
-          const dr = Math.max(
-            0,
-            Math.min(255, Math.round((r - bgR * (1 - smoothAlpha)) * inv))
-          );
-          const dg = Math.max(
-            0,
-            Math.min(255, Math.round((g - bgG * (1 - smoothAlpha)) * inv))
-          );
-          const db = Math.max(
-            0,
-            Math.min(255, Math.round((b - bgB * (1 - smoothAlpha)) * inv))
-          );
-          data[i] = Math.round(r * (1 - decontamStrength) + dr * decontamStrength);
-          data[i + 1] = Math.round(
-            g * (1 - decontamStrength) + dg * decontamStrength
-          );
-          data[i + 2] = Math.round(
-            b * (1 - decontamStrength) + db * decontamStrength
-          );
-        }
+        data[i + 3] = Math.round(a * smoothAlpha);
       }
-    }
-
-    // Light 1px alpha blur on outer edge ring for silky cutouts
-    const alphaCopy = new Uint8ClampedArray(totalPixels);
-    for (let p = 0; p < totalPixels; p++) {
-      alphaCopy[p] = data[p * 4 + 3];
-    }
-    for (let k = 0; k < boundaryPixels.length; k++) {
-      const p = boundaryPixels[k];
-      const avg =
-        (alphaCopy[p] * 4 +
-          alphaCopy[p - 1] +
-          alphaCopy[p + 1] +
-          alphaCopy[p - width] +
-          alphaCopy[p + width]) /
-        8;
-      data[p * 4 + 3] = Math.round(avg);
     }
   }
 
@@ -555,9 +780,10 @@ function removeBackgroundFromCanvas(
   return { detectedHex: rgbToHex(bgR, bgG, bgB) };
 }
 
-/**
- * Finds the tight bounding box of non-transparent pixels on a canvas.
- */
+// ============================================================================
+// BOUNDING BOX, CRISP MULTI-STEP SCALING & STUDIO SHARPENING
+// ============================================================================
+
 function findOpaqueBoundingBox(
   canvas: HTMLCanvasElement
 ): { sx: number; sy: number; sw: number; sh: number } | null {
@@ -574,7 +800,8 @@ function findOpaqueBoundingBox(
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
-      if (data[(row + x) * 4 + 3] > 14) {
+      // Ignore faint < 11% alpha dust when computing tight subject frame
+      if (data[(row + x) * 4 + 3] >= 28) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -592,9 +819,6 @@ function findOpaqueBoundingBox(
   };
 }
 
-/**
- * Progressive multi-step downsampling for crisp, anti-aliased product imagery.
- */
 function drawCrispScaled(
   source: CanvasImageSource,
   srcX: number,
@@ -626,7 +850,7 @@ function drawCrispScaled(
     currCanvas.height
   );
 
-  // Halve progressively while > 1.85x target size
+  // Halve progressively while > 1.85x target size for crisp labels & anti-aliased silhouettes
   while (currCanvas.width * 0.54 > dstW && currCanvas.height * 0.54 > dstH) {
     const nextW = Math.max(Math.round(dstW), Math.round(currCanvas.width * 0.5));
     const nextH = Math.max(Math.round(dstH), Math.round(currCanvas.height * 0.5));
@@ -666,6 +890,55 @@ function drawCrispScaled(
   );
 }
 
+/**
+ * Applies a delicate studio Unsharp Mask exclusively on opaque interior pixels
+ * so product typography and packaging details stay crisp without creating edge halos.
+ */
+function applyGentleSharpen(canvas: HTMLCanvasElement, amount = 0.24): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const { width, height } = canvas;
+  if (width < 4 || height < 4) return;
+
+  const imgData = ctx.getImageData(0, 0, width, height);
+  const src = new Uint8ClampedArray(imgData.data);
+  const dst = imgData.data;
+
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const p = row + x;
+      const i = p * 4;
+
+      // Only sharpen solidly opaque pixels surrounded by opaque neighbors (avoids transparent edge halo)
+      if (
+        src[i + 3] < 240 ||
+        src[(p - 1) * 4 + 3] < 240 ||
+        src[(p + 1) * 4 + 3] < 240 ||
+        src[(p - width) * 4 + 3] < 240 ||
+        src[(p + width) * 4 + 3] < 240
+      ) {
+        continue;
+      }
+
+      for (let c = 0; c < 3; c++) {
+        const center = src[i + c];
+        const blur =
+          (center * 4 +
+            src[(p - 1) * 4 + c] +
+            src[(p + 1) * 4 + c] +
+            src[(p - width) * 4 + c] +
+            src[(p + width) * 4 + c]) /
+          8;
+        const sharpened = center + (center - blur) * amount;
+        dst[i + c] = Math.max(0, Math.min(255, Math.round(sharpened)));
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+}
+
 function canvasToBlob(
   canvas: HTMLCanvasElement,
   mimeType: string,
@@ -688,17 +961,23 @@ function canvasToBlob(
 
 export async function convertImageFile(
   file: File,
-  settings: ImageConverterSettings
+  settings: ImageConverterSettings,
+  onProgress?: (info: ConversionProgressInfo) => void
 ): Promise<ConvertedImageResult> {
   const startedAt = performance.now();
+  onProgress?.({
+    stage: 'decoding',
+    label: 'Lendo imagem original...',
+  });
+
   const { image, width: origW, height: origH } = await decodeImageFile(file);
 
-  // Cap intermediate working resolution for fast background removal without quality loss
   const safeTargetW = Math.max(32, Math.min(4096, Math.round(settings.width || 800)));
   const safeTargetH = Math.max(32, Math.min(4096, Math.round(settings.height || 800)));
 
+  // Keep generous working resolution (up to 1600px for AI/solid segmentation) for high-precision edges
   const maxWorkDim = settings.removeBackground
-    ? Math.max(1600, safeTargetW * 1.5, safeTargetH * 1.5)
+    ? Math.max(1400, Math.min(2048, Math.max(safeTargetW, safeTargetH) * 1.5))
     : Math.max(origW, origH);
 
   let workW = origW;
@@ -709,7 +988,7 @@ export async function convertImageFile(
     workH = Math.max(1, Math.round(workH * scale));
   }
 
-  const workCanvas = document.createElement('canvas');
+  let workCanvas = document.createElement('canvas');
   workCanvas.width = workW;
   workCanvas.height = workH;
   const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
@@ -720,21 +999,41 @@ export async function convertImageFile(
   workCtx.imageSmoothingQuality = 'high';
   workCtx.drawImage(image, 0, 0, workW, workH);
 
-  const effectiveRemoveBg =
-    settings.removeBackground && settings.outputFormat !== 'jpeg';
+  const effectiveRemoveBg = settings.removeBackground;
+  let usedAiEngine = false;
   let detectedBgHex: string | null = null;
 
   if (effectiveRemoveBg) {
-    const bgResult = removeBackgroundFromCanvas(
-      workCanvas,
-      settings.bgDetectionMode,
-      settings.bgTolerance,
-      settings.bgFeather
-    );
-    detectedBgHex = bgResult.detectedHex;
+    if (settings.bgEngine === 'ai_precision') {
+      workCanvas = await removeBackgroundWithAi(
+        workCanvas,
+        settings.aiModelQuality,
+        onProgress
+      );
+      workW = workCanvas.width;
+      workH = workCanvas.height;
+      onProgress?.({
+        stage: 'refining',
+        label: 'Refinando bordas e nitidez do recorte...',
+      });
+      refineAiCutoutCanvas(workCanvas, settings.bgFeather);
+      usedAiEngine = true;
+    } else {
+      onProgress?.({
+        stage: 'refining',
+        label: 'Removendo fundo liso pelas bordas...',
+      });
+      const bgResult = removeSolidBackgroundFromCanvas(
+        workCanvas,
+        settings.bgDetectionMode,
+        settings.bgTolerance,
+        settings.bgFeather
+      );
+      detectedBgHex = bgResult.detectedHex;
+    }
   }
 
-  // Crop source bounds cleanly when autoCenterCutout is active on transparent cutouts
+  // Tightly frame and center cut-out subject when autoCenterCutout is enabled
   let srcX = 0;
   let srcY = 0;
   let srcW = workW;
@@ -746,7 +1045,7 @@ export async function convertImageFile(
     settings.resizeMode !== 'original'
   ) {
     const bbox = findOpaqueBoundingBox(workCanvas);
-    if (bbox && bbox.sw > 4 && bbox.sh > 4) {
+    if (bbox && bbox.sw > 8 && bbox.sh > 8) {
       srcX = bbox.sx;
       srcY = bbox.sy;
       srcW = bbox.sw;
@@ -801,26 +1100,31 @@ export async function convertImageFile(
     dstY = Math.round((outH - dstH) * 0.5);
   }
 
+  onProgress?.({
+    stage: 'encoding',
+    label: `Otimizando saída em ${settings.outputFormat.toUpperCase()}...`,
+  });
+
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outW;
   outCanvas.height = outH;
-  const outCtx = outCanvas.getContext('2d');
+  const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
   if (!outCtx) {
     throw new Error('Falha ao criar camada de exportação da imagem.');
   }
 
-  // Fill background only when opaque output is desired (JPEG or contain without background removal)
-  const shouldKeepTransparent =
+  const wantsTransparentCanvas =
     settings.outputFormat !== 'jpeg' &&
-    (effectiveRemoveBg ||
-      file.type === 'image/png' ||
-      file.type === 'image/webp' ||
-      file.type === 'image/svg+xml' ||
-      file.name.toLowerCase().endsWith('.png') ||
-      file.name.toLowerCase().endsWith('.webp') ||
-      file.name.toLowerCase().endsWith('.svg'));
+    ((effectiveRemoveBg && settings.cutoutBackdrop === 'transparent') ||
+      (!effectiveRemoveBg &&
+        (file.type === 'image/png' ||
+          file.type === 'image/webp' ||
+          file.type === 'image/svg+xml' ||
+          file.name.toLowerCase().endsWith('.png') ||
+          file.name.toLowerCase().endsWith('.webp') ||
+          file.name.toLowerCase().endsWith('.svg'))));
 
-  if (!shouldKeepTransparent) {
+  if (!wantsTransparentCanvas) {
     outCtx.fillStyle = settings.opaqueFillColor || '#FFFFFF';
     outCtx.fillRect(0, 0, outW, outH);
   }
@@ -837,6 +1141,11 @@ export async function convertImageFile(
     dstW,
     dstH
   );
+
+  // Apply gentle studio sharpening to keep labels legible after resize
+  if (settings.sharpen && (dstW < srcW || dstH < srcH || effectiveRemoveBg)) {
+    applyGentleSharpen(outCanvas, 0.22);
+  }
 
   const mimeType = getMimeForFormat(settings.outputFormat);
   const blob = await canvasToBlob(outCanvas, mimeType, settings.quality / 100);
@@ -858,6 +1167,7 @@ export async function convertImageFile(
     convertedBytes: blob.size,
     savingsPercent,
     removedBackground: effectiveRemoveBg,
+    usedAiEngine,
     detectedBgHex,
     processingMs: Math.max(1, Math.round(performance.now() - startedAt)),
   };
@@ -938,10 +1248,10 @@ export async function createZipBlob(files: ZipInputFile[]): Promise<Blob> {
     // Local file header (30 bytes + name)
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
-    lv.setUint32(0, 0x04034b50, true); // signature
-    lv.setUint16(4, 20, true); // version needed (2.0)
-    lv.setUint16(6, 0x0800, true); // UTF-8 flag
-    lv.setUint16(8, 0, true); // compression method: STORE
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
     lv.setUint16(10, dosTime, true);
     lv.setUint16(12, dosDate, true);
     lv.setUint32(14, crc, true);
@@ -956,23 +1266,23 @@ export async function createZipBlob(files: ZipInputFile[]): Promise<Blob> {
     // Central directory header (46 bytes + name)
     const centralHeader = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(centralHeader.buffer);
-    cv.setUint32(0, 0x02014b50, true); // signature
-    cv.setUint16(4, 20, true); // version made by
-    cv.setUint16(6, 20, true); // version needed
-    cv.setUint16(8, 0x0800, true); // UTF-8 flag
-    cv.setUint16(10, 0, true); // STORE
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
     cv.setUint16(12, dosTime, true);
     cv.setUint16(14, dosDate, true);
     cv.setUint32(16, crc, true);
     cv.setUint32(20, size, true);
     cv.setUint32(24, size, true);
     cv.setUint16(28, nameBytes.length, true);
-    cv.setUint16(30, 0, true); // extra length
-    cv.setUint16(32, 0, true); // comment length
-    cv.setUint16(34, 0, true); // disk start
-    cv.setUint16(36, 0, true); // internal attrs
-    cv.setUint32(38, 0, true); // external attrs
-    cv.setUint32(42, offset, true); // relative offset of local header
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
     centralHeader.set(nameBytes, 46);
 
     centralParts.push(centralHeader);

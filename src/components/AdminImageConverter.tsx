@@ -15,13 +15,18 @@ import {
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Unlink,
   X,
 } from 'lucide-react';
 import {
+  AiModelQuality,
   BackgroundDetectionMode,
+  BackgroundRemovalEngine,
+  ConversionProgressInfo,
   ConvertedImageResult,
+  CutoutBackdropMode,
   DEFAULT_IMAGE_CONVERTER_SETTINGS,
   DIMENSION_PRESETS,
   ImageConverterSettings,
@@ -43,6 +48,7 @@ interface QueueImageItem {
   originalWidth: number | null;
   originalHeight: number | null;
   status: QueueItemStatus;
+  progressLabel: string | null;
   result: ConvertedImageResult | null;
   errorMessage: string | null;
   settingsSignature: string | null;
@@ -79,7 +85,11 @@ export const AdminImageConverter: React.FC = () => {
   const [isDragging, setIsDragging] = useState(false);
   const [isBatchProcessing, setIsBatchProcessing] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
-  const [batchProgress, setBatchProgress] = useState({ current: 0, total: 0 });
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    stageLabel: string;
+  }>({ current: 0, total: 0, stageLabel: '' });
   const [feedbackNotice, setFeedbackNotice] = useState<{
     tone: 'neutral' | 'success' | 'warning';
     text: string;
@@ -87,9 +97,9 @@ export const AdminImageConverter: React.FC = () => {
   const [inspectorItemId, setInspectorItemId] = useState<string | null>(null);
   const [inspectorBackdrop, setInspectorBackdrop] =
     useState<InspectorBackdrop>('checker');
-  const [inspectorView, setInspectorView] = useState<'split' | 'converted' | 'original'>(
-    'split'
-  );
+  const [inspectorView, setInspectorView] = useState<
+    'split' | 'converted' | 'original'
+  >('split');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const itemsRef = useRef<QueueImageItem[]>([]);
@@ -104,7 +114,6 @@ export const AdminImageConverter: React.FC = () => {
     [settings]
   );
 
-  // Revoke all object URLs on unmount to keep memory clean
   useEffect(() => {
     return () => {
       for (const item of itemsRef.current) {
@@ -116,14 +125,12 @@ export const AdminImageConverter: React.FC = () => {
     };
   }, []);
 
-  // Auto-dismiss transient feedback notices
   useEffect(() => {
     if (!feedbackNotice) return;
-    const timer = window.setTimeout(() => setFeedbackNotice(null), 5000);
+    const timer = window.setTimeout(() => setFeedbackNotice(null), 5500);
     return () => window.clearTimeout(timer);
   }, [feedbackNotice]);
 
-  // Close inspector modal on Escape
   useEffect(() => {
     if (!inspectorItemId) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -168,6 +175,7 @@ export const AdminImageConverter: React.FC = () => {
       originalWidth: null,
       originalHeight: null,
       status: 'pending',
+      progressLabel: null,
       result: null,
       errorMessage: null,
       settingsSignature: null,
@@ -183,11 +191,10 @@ export const AdminImageConverter: React.FC = () => {
     } else {
       setFeedbackNotice({
         tone: 'neutral',
-        text: `${validFiles.length} imagem(ns) pronta(s) na fila. Clique em "Converter Lote" para otimizar.`,
+        text: `${validFiles.length} imagem(ns) na fila. Ajuste as opções à esquerda e clique em Converter.`,
       });
     }
 
-    // Probe natural dimensions asynchronously so the queue shows real px before conversion
     for (const entry of newEntries) {
       try {
         const meta = await decodeImageFile(entry.file);
@@ -203,7 +210,7 @@ export const AdminImageConverter: React.FC = () => {
           )
         );
       } catch {
-        // Error will be surfaced cleanly if conversion runs
+        // Surfaced if conversion runs
       }
     }
   }, []);
@@ -243,13 +250,31 @@ export const AdminImageConverter: React.FC = () => {
       setItems((prev) =>
         prev.map((item) =>
           item.id === itemId
-            ? { ...item, status: 'converting', errorMessage: null }
+            ? {
+                ...item,
+                status: 'converting',
+                progressLabel: 'Iniciando...',
+                errorMessage: null,
+              }
             : item
         )
       );
 
       try {
-        const result = await convertImageFile(target.file, snapshotSettings);
+        const result = await convertImageFile(
+          target.file,
+          snapshotSettings,
+          (info: ConversionProgressInfo) => {
+            setItems((prev) =>
+              prev.map((item) =>
+                item.id === itemId
+                  ? { ...item, progressLabel: info.label }
+                  : item
+              )
+            );
+          }
+        );
+
         setItems((prev) =>
           prev.map((item) => {
             if (item.id !== itemId) return item;
@@ -259,6 +284,7 @@ export const AdminImageConverter: React.FC = () => {
             return {
               ...item,
               status: 'done',
+              progressLabel: null,
               originalWidth: result.originalWidth,
               originalHeight: result.originalHeight,
               result,
@@ -275,7 +301,12 @@ export const AdminImageConverter: React.FC = () => {
         setItems((prev) =>
           prev.map((item) =>
             item.id === itemId
-              ? { ...item, status: 'error', errorMessage: message }
+              ? {
+                  ...item,
+                  status: 'error',
+                  progressLabel: null,
+                  errorMessage: message,
+                }
               : item
           )
         );
@@ -308,14 +339,17 @@ export const AdminImageConverter: React.FC = () => {
       }
 
       setIsBatchProcessing(true);
-      setBatchProgress({ current: 0, total: targets.length });
+      setBatchProgress({
+        current: 0,
+        total: targets.length,
+        stageLabel: 'Preparando fila...',
+      });
 
       let successCount = 0;
       let failCount = 0;
 
       for (let i = 0; i < targets.length; i++) {
         const target = targets[i];
-        // Skip if removed mid-batch
         if (!itemsRef.current.some((it) => it.id === target.id)) {
           continue;
         }
@@ -323,13 +357,34 @@ export const AdminImageConverter: React.FC = () => {
         setItems((prev) =>
           prev.map((item) =>
             item.id === target.id
-              ? { ...item, status: 'converting', errorMessage: null }
+              ? {
+                  ...item,
+                  status: 'converting',
+                  progressLabel: 'Iniciando...',
+                  errorMessage: null,
+                }
               : item
           )
         );
 
         try {
-          const result = await convertImageFile(target.file, snapshotSettings);
+          const result = await convertImageFile(
+            target.file,
+            snapshotSettings,
+            (info: ConversionProgressInfo) => {
+              setBatchProgress((prev) => ({
+                ...prev,
+                stageLabel: info.label,
+              }));
+              setItems((prev) =>
+                prev.map((item) =>
+                  item.id === target.id
+                    ? { ...item, progressLabel: info.label }
+                    : item
+                )
+              );
+            }
+          );
           successCount++;
           setItems((prev) =>
             prev.map((item) => {
@@ -340,6 +395,7 @@ export const AdminImageConverter: React.FC = () => {
               return {
                 ...item,
                 status: 'done',
+                progressLabel: null,
                 originalWidth: result.originalWidth,
                 originalHeight: result.originalHeight,
                 result,
@@ -357,15 +413,23 @@ export const AdminImageConverter: React.FC = () => {
           setItems((prev) =>
             prev.map((item) =>
               item.id === target.id
-                ? { ...item, status: 'error', errorMessage: message }
+                ? {
+                    ...item,
+                    status: 'error',
+                    progressLabel: null,
+                    errorMessage: message,
+                  }
                 : item
             )
           );
         }
 
-        setBatchProgress({ current: i + 1, total: targets.length });
-        // Yield briefly to keep UI smooth on large batches
-        await new Promise((r) => window.setTimeout(r, 12));
+        setBatchProgress((prev) => ({
+          ...prev,
+          current: i + 1,
+          total: targets.length,
+        }));
+        await new Promise((r) => window.setTimeout(r, 16));
       }
 
       setIsBatchProcessing(false);
@@ -374,7 +438,7 @@ export const AdminImageConverter: React.FC = () => {
         text:
           failCount > 0
             ? `${successCount} convertida(s) com sucesso e ${failCount} com erro.`
-            : `${successCount} imagem(ns) convertida(s) e otimizada(s) em ${snapshotSettings.outputFormat.toUpperCase()}.`,
+            : `${successCount} imagem(ns) convertida(s) e refinada(s) em ${snapshotSettings.outputFormat.toUpperCase()}.`,
       });
     },
     [isBatchProcessing, settings]
@@ -405,7 +469,7 @@ export const AdminImageConverter: React.FC = () => {
     }
     setItems([]);
     setInspectorItemId(null);
-    setBatchProgress({ current: 0, total: 0 });
+    setBatchProgress({ current: 0, total: 0, stageLabel: '' });
   };
 
   const handleDownloadSingle = (item: QueueImageItem) => {
@@ -420,7 +484,6 @@ export const AdminImageConverter: React.FC = () => {
     );
     if (readyItems.length === 0 || isZipping) return;
 
-    // If only 1 file is converted, download it directly for speed
     if (readyItems.length === 1) {
       triggerBlobDownload(readyItems[0].result.blob, readyItems[0].result.fileName);
       return;
@@ -455,7 +518,10 @@ export const AdminImageConverter: React.FC = () => {
   };
 
   const handleWidthChange = (raw: string) => {
-    const parsed = Math.max(0, Math.min(4096, Number.parseInt(raw || '0', 10) || 0));
+    const parsed = Math.max(
+      0,
+      Math.min(4096, Number.parseInt(raw || '0', 10) || 0)
+    );
     setSettings((prev) => {
       if (prev.lockAspect && parsed > 0) {
         const ratio = lockedAspectRatioRef.current || 1;
@@ -475,7 +541,10 @@ export const AdminImageConverter: React.FC = () => {
   };
 
   const handleHeightChange = (raw: string) => {
-    const parsed = Math.max(0, Math.min(4096, Number.parseInt(raw || '0', 10) || 0));
+    const parsed = Math.max(
+      0,
+      Math.min(4096, Number.parseInt(raw || '0', 10) || 0)
+    );
     setSettings((prev) => {
       if (prev.lockAspect && parsed > 0) {
         const ratio = lockedAspectRatioRef.current || 1;
@@ -507,17 +576,19 @@ export const AdminImageConverter: React.FC = () => {
     setSettings((prev) => ({
       ...prev,
       outputFormat: fmt,
-      // JPG does not support transparency, so disable removeBackground when switching to JPG
-      removeBackground: fmt === 'jpeg' ? false : prev.removeBackground,
+      cutoutBackdrop:
+        fmt === 'jpeg' && prev.removeBackground
+          ? 'studio_white'
+          : prev.cutoutBackdrop,
     }));
   };
 
   const handleToggleRemoveBackground = (checked: boolean) => {
     setSettings((prev) => {
-      if (checked && prev.outputFormat === 'jpeg') {
+      if (checked && prev.outputFormat === 'jpeg' && prev.cutoutBackdrop === 'transparent') {
         setFeedbackNotice({
           tone: 'neutral',
-          text: 'Formato alterado automaticamente para WebP para suportar fundo transparente.',
+          text: 'Formato ajustado para WebP para exportar com fundo transparente.',
         });
         return {
           ...prev,
@@ -529,15 +600,37 @@ export const AdminImageConverter: React.FC = () => {
     });
   };
 
+  const handleCutoutBackdropChange = (backdrop: CutoutBackdropMode) => {
+    setSettings((prev) => {
+      if (backdrop === 'transparent' && prev.outputFormat === 'jpeg') {
+        setFeedbackNotice({
+          tone: 'neutral',
+          text: 'Formato ajustado para WebP para suportar fundo transparente.',
+        });
+        return {
+          ...prev,
+          outputFormat: 'webp',
+          cutoutBackdrop: backdrop,
+        };
+      }
+      return { ...prev, cutoutBackdrop: backdrop };
+    });
+  };
+
   const stats = useMemo(() => {
     const total = items.length;
     const ready = items.filter((i) => i.status === 'done' && i.result !== null);
     const outdated = ready.filter(
       (i) => i.settingsSignature !== currentSignature
     );
-    const pending = items.filter((i) => i.status === 'pending' || i.status === 'error');
-    const origBytes = ready.reduce((sum, i) => sum + (i.result?.originalBytes || 0), 0);
-    const convBytes = ready.reduce((sum, i) => sum + (i.result?.convertedBytes || 0), 0);
+    const origBytes = ready.reduce(
+      (sum, i) => sum + (i.result?.originalBytes || 0),
+      0
+    );
+    const convBytes = ready.reduce(
+      (sum, i) => sum + (i.result?.convertedBytes || 0),
+      0
+    );
     const savingsPct =
       origBytes > 0 ? Math.round(((origBytes - convBytes) / origBytes) * 100) : 0;
 
@@ -545,7 +638,6 @@ export const AdminImageConverter: React.FC = () => {
       total,
       readyCount: ready.length,
       outdatedCount: outdated.length,
-      pendingCount: pending.length,
       origBytes,
       convBytes,
       savingsPct,
@@ -560,7 +652,7 @@ export const AdminImageConverter: React.FC = () => {
   const qualityLabel =
     settings.quality >= 92
       ? 'Alta fidelidade'
-      : settings.quality >= 80
+      : settings.quality >= 82
         ? 'Equilibrado (recomendado)'
         : 'Compressão máxima';
 
@@ -577,11 +669,11 @@ export const AdminImageConverter: React.FC = () => {
               Conversor de Imagens
             </h2>
             <span className="text-[11px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 border border-zinc-200">
-              WebP · Lote & Individual
+              WebP · Recorte IA · Lote
             </span>
           </div>
           <p className="text-xs sm:text-sm text-zinc-500 max-w-2xl">
-            Converta fotos JPG, PNG ou outros formatos para WebP leve, escolha o tamanho exato em pixels e remova o fundo antes de subir na vitrine.
+            Converta fotos individuais ou em lote para WebP nítido, defina o tamanho exato em pixels e remova qualquer fundo com recorte profissional de alta precisão.
           </p>
         </div>
 
@@ -628,7 +720,7 @@ export const AdminImageConverter: React.FC = () => {
             {isBatchProcessing ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Convertendo {batchProgress.current}/{batchProgress.total}...
+                Processando {batchProgress.current}/{batchProgress.total}...
               </>
             ) : (
               <>
@@ -763,7 +855,6 @@ export const AdminImageConverter: React.FC = () => {
               </span>
             </div>
 
-            {/* Quick Presets */}
             <div className="grid grid-cols-2 gap-1.5">
               {DIMENSION_PRESETS.map((preset) => {
                 const isSelected = activePresetId === preset.id;
@@ -809,7 +900,6 @@ export const AdminImageConverter: React.FC = () => {
               })}
             </div>
 
-            {/* Custom Width x Height */}
             {settings.resizeMode !== 'original' && (
               <div className="space-y-3 pt-1">
                 <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
@@ -921,10 +1011,10 @@ export const AdminImageConverter: React.FC = () => {
                   </div>
                   <p className="text-[11px] text-zinc-400">
                     {settings.resizeMode === 'contain'
-                      ? 'Centraliza o produto inteiro dentro do quadro escolhido sem cortar nada.'
+                      ? 'Centraliza o produto inteiro dentro do quadro sem cortar nada.'
                       : settings.resizeMode === 'cover'
                         ? 'Preenche todo o quadro recortando sobras (ideal para banners).'
-                        : 'Reduz proporcionalmente sem adicionar bordas extras.'}
+                        : 'Reduz proporcionalmente sem adicionar margens extras.'}
                   </p>
                 </div>
 
@@ -958,7 +1048,7 @@ export const AdminImageConverter: React.FC = () => {
             )}
           </div>
 
-          {/* 3. Background Removal ("Sem Fundo") */}
+          {/* 3. Studio Background Removal ("Deixar sem fundo") */}
           <div className="p-5 space-y-3.5">
             <label
               htmlFor="converter-remove-bg-checkbox"
@@ -983,7 +1073,7 @@ export const AdminImageConverter: React.FC = () => {
                     Deixar sem fundo
                   </div>
                   <div className="text-[11px] text-zinc-500 leading-snug mt-0.5">
-                    Remove fundo branco ou liso mantendo rótulos internos intactos (WebP/PNG transparente).
+                    Recorte neural de precisão para fotos de produtos em ambientes reais (cozinha, mesa, prateleira) ou estúdio.
                   </div>
                 </div>
               </div>
@@ -997,68 +1087,195 @@ export const AdminImageConverter: React.FC = () => {
             </label>
 
             {settings.removeBackground && (
-              <div className="space-y-3 pt-1">
-                {/* Detection mode */}
+              <div className="space-y-3.5 pt-1">
+                {/* Engine Mode */}
                 <div className="space-y-1.5">
                   <label className="block text-[11px] font-bold text-zinc-500">
-                    Modo de detecção do fundo
+                    Motor de recorte
                   </label>
                   <div className="grid grid-cols-2 gap-1.5">
                     {(
                       [
-                        { id: 'auto', label: 'Automático (bordas)' },
-                        { id: 'white', label: 'Fundo branco' },
-                      ] as { id: BackgroundDetectionMode; label: string }[]
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() =>
+                        {
+                          id: 'ai_precision',
+                          label: 'Recorte IA',
+                          sub: 'Qualquer cenário',
+                        },
+                        {
+                          id: 'studio_solid',
+                          label: 'Fundo Liso',
+                          sub: 'Só fundo branco',
+                        },
+                      ] as {
+                        id: BackgroundRemovalEngine;
+                        label: string;
+                        sub: string;
+                      }[]
+                    ).map((eng) => {
+                      const active = settings.bgEngine === eng.id;
+                      return (
+                        <button
+                          key={eng.id}
+                          type="button"
+                          onClick={() =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              bgEngine: eng.id,
+                            }))
+                          }
+                          className={`px-2.5 py-2 rounded-xl text-left border cursor-pointer transition-colors ${
+                            active
+                              ? 'border-zinc-950 bg-zinc-950 text-white'
+                              : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                          }`}
+                        >
+                          <div
+                            className={`text-[11px] font-extrabold flex items-center gap-1 ${
+                              active ? 'text-[#FFBE00]' : 'text-zinc-900'
+                            }`}
+                          >
+                            {eng.id === 'ai_precision' && (
+                              <Sparkles className="w-3 h-3 shrink-0" />
+                            )}
+                            {eng.label}
+                          </div>
+                          <div
+                            className={`text-[10px] mt-0.5 ${
+                              active ? 'text-zinc-300' : 'text-zinc-500'
+                            }`}
+                          >
+                            {eng.sub}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* AI Precision vs Fast profile */}
+                {settings.bgEngine === 'ai_precision' ? (
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold text-zinc-500">
+                      Nível de precisão do recorte IA
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'isnet_fp16', label: 'Alta Precisão' },
+                          { id: 'isnet_quint8', label: 'Lote Rápido' },
+                        ] as { id: AiModelQuality; label: string }[]
+                      ).map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() =>
+                            setSettings((prev) => ({
+                              ...prev,
+                              aiModelQuality: q.id,
+                            }))
+                          }
+                          className={`h-8 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                            settings.aiModelQuality === q.id
+                              ? 'border-zinc-950 bg-zinc-950 text-white'
+                              : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
+                          }`}
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-zinc-400 leading-snug">
+                      Processamento 100% local no navegador. Na 1ª foto baixa o modelo IA (fica em cache para as próximas).
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-zinc-500">
+                        Cor do fundo liso
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'auto', label: 'Automático (bordas)' },
+                            { id: 'white', label: 'Fundo branco' },
+                          ] as { id: BackgroundDetectionMode; label: string }[]
+                        ).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setSettings((prev) => ({
+                                ...prev,
+                                bgDetectionMode: m.id,
+                              }))
+                            }
+                            className={`h-8 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                              settings.bgDetectionMode === m.id
+                                ? 'border-zinc-950 bg-zinc-950 text-white'
+                                : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-zinc-500">
+                          Sensibilidade do recorte
+                        </span>
+                        <span className="font-mono font-bold text-zinc-900 tabular-nums">
+                          {settings.bgTolerance}%
+                        </span>
+                      </div>
+                      <input
+                        id="converter-bg-tolerance"
+                        type="range"
+                        min={8}
+                        max={70}
+                        step={2}
+                        value={settings.bgTolerance}
+                        onChange={(e) =>
                           setSettings((prev) => ({
                             ...prev,
-                            bgDetectionMode: m.id,
+                            bgTolerance: Number(e.target.value),
                           }))
                         }
+                        className="w-full accent-zinc-950 cursor-pointer"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {/* Result backdrop: Transparent vs Pure Studio White */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-bold text-zinc-500">
+                    Fundo final do recorte
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: 'transparent', label: 'Transparente' },
+                        { id: 'studio_white', label: 'Branco Estúdio' },
+                      ] as { id: CutoutBackdropMode; label: string }[]
+                    ).map((bg) => (
+                      <button
+                        key={bg.id}
+                        type="button"
+                        onClick={() => handleCutoutBackdropChange(bg.id)}
                         className={`h-8 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                          settings.bgDetectionMode === m.id
+                          settings.cutoutBackdrop === bg.id
                             ? 'border-zinc-950 bg-zinc-950 text-white'
                             : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
                         }`}
                       >
-                        {m.label}
+                        {bg.label}
                       </button>
                     ))}
                   </div>
-                </div>
-
-                {/* Tolerance slider */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-zinc-500">
-                      Sensibilidade do recorte
-                    </span>
-                    <span className="font-mono font-bold text-zinc-900 tabular-nums">
-                      {settings.bgTolerance}%
-                    </span>
-                  </div>
-                  <input
-                    id="converter-bg-tolerance"
-                    type="range"
-                    min={8}
-                    max={80}
-                    step={2}
-                    value={settings.bgTolerance}
-                    onChange={(e) =>
-                      setSettings((prev) => ({
-                        ...prev,
-                        bgTolerance: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full accent-zinc-950 cursor-pointer"
-                  />
-                  <p className="text-[11px] text-zinc-400">
-                    Aumente para limpar sombras suaves; diminua se o produto for muito claro.
-                  </p>
                 </div>
 
                 {/* Refinement checkboxes */}
@@ -1075,7 +1292,7 @@ export const AdminImageConverter: React.FC = () => {
                       }
                       className="h-3.5 w-3.5 rounded accent-zinc-950 cursor-pointer"
                     />
-                    Suavizar contornos e remover halo branco
+                    Refinar contornos e limpar resíduos
                   </label>
                   <label className="flex items-center gap-2 text-xs text-zinc-700 font-medium cursor-pointer">
                     <input
@@ -1089,30 +1306,32 @@ export const AdminImageConverter: React.FC = () => {
                       }
                       className="h-3.5 w-3.5 rounded accent-zinc-950 cursor-pointer"
                     />
-                    Ajustar e centralizar recorte no quadro
+                    Enquadrar e centralizar produto automaticamente
                   </label>
                 </div>
               </div>
             )}
           </div>
 
-          {/* 4. Quality & Optimization */}
-          <div className="p-5 space-y-2.5">
+          {/* 4. Quality & Sharpness */}
+          <div className="p-5 space-y-3">
             <div className="flex items-center justify-between">
               <label
                 htmlFor="converter-quality-slider"
                 className="text-xs font-extrabold uppercase tracking-wider text-zinc-600"
               >
-                Qualidade & Otimização
+                Qualidade & Nitidez
               </label>
               <span className="font-mono text-xs font-extrabold text-zinc-950 tabular-nums">
-                {settings.outputFormat === 'png' ? '100% (PNG)' : `${settings.quality}%`}
+                {settings.outputFormat === 'png'
+                  ? '100% (PNG)'
+                  : `${settings.quality}%`}
               </span>
             </div>
 
             {settings.outputFormat === 'png' ? (
               <p className="text-[11px] text-zinc-500">
-                PNG utiliza compressão sem perda. Para arquivos até 75% mais leves com a mesma nitidez, prefira WebP.
+                PNG utiliza compressão sem perda. Para arquivos muito mais leves com a mesma nitidez na vitrine, prefira WebP.
               </p>
             ) : (
               <>
@@ -1140,6 +1359,21 @@ export const AdminImageConverter: React.FC = () => {
                 </div>
               </>
             )}
+
+            <label className="flex items-center gap-2 text-xs text-zinc-700 font-medium pt-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.sharpen}
+                onChange={(e) =>
+                  setSettings((prev) => ({
+                    ...prev,
+                    sharpen: e.target.checked,
+                  }))
+                }
+                className="h-3.5 w-3.5 rounded accent-zinc-950 cursor-pointer"
+              />
+              Nitidez inteligente (preserva textos de rótulos)
+            </label>
           </div>
         </aside>
 
@@ -1190,7 +1424,7 @@ export const AdminImageConverter: React.FC = () => {
                     Arraste suas imagens aqui ou clique para selecionar
                   </div>
                   <p className="text-xs text-zinc-500">
-                    Envie 1 foto ou várias imagens de uma vez para converter em lote para{' '}
+                    Envie 1 foto ou um lote inteiro para converter para{' '}
                     <span className="font-bold text-zinc-800">
                       {settings.outputFormat.toUpperCase()}
                     </span>{' '}
@@ -1238,7 +1472,7 @@ export const AdminImageConverter: React.FC = () => {
             )}
           </div>
 
-          {/* Batch KPIs & Reconvert Prompt (Only when items exist) */}
+          {/* Batch KPIs & Live Progress */}
           {items.length > 0 && (
             <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
               <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-zinc-100">
@@ -1296,12 +1530,14 @@ export const AdminImageConverter: React.FC = () => {
                 </div>
               </div>
 
-              {/* Active progress bar */}
               {isBatchProcessing && batchProgress.total > 0 && (
-                <div className="px-4 py-2.5 bg-zinc-50 border-t border-zinc-100 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-700">
-                    <span>Processando lote localmente no navegador...</span>
-                    <span className="font-mono tabular-nums">
+                <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-100 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-zinc-700">
+                    <span className="truncate">
+                      {batchProgress.stageLabel ||
+                        'Processando imagens localmente...'}
+                    </span>
+                    <span className="font-mono tabular-nums shrink-0">
                       {batchProgress.current}/{batchProgress.total}
                     </span>
                   </div>
@@ -1313,12 +1549,11 @@ export const AdminImageConverter: React.FC = () => {
                 </div>
               )}
 
-              {/* Settings changed banner */}
               {!isBatchProcessing && stats.outdatedCount > 0 && (
                 <div className="px-4 py-2.5 bg-amber-50 border-t border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-amber-950">
-                    Você alterou os ajustes após converter {stats.outdatedCount}{' '}
-                    imagem(ns). Reconverta para aplicar o novo tamanho ou recorte.
+                    Ajustes alterados em {stats.outdatedCount} imagem(ns).
+                    Reconverta para aplicar a nova configuração.
                   </span>
                   <button
                     type="button"
@@ -1377,9 +1612,9 @@ export const AdminImageConverter: React.FC = () => {
                         </span>
 
                         {item.status === 'converting' && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-600">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-700">
                             <Loader2 className="w-3 h-3 animate-spin" />
-                            Convertendo...
+                            {item.progressLabel || 'Convertendo...'}
                           </span>
                         )}
 
@@ -1433,7 +1668,9 @@ export const AdminImageConverter: React.FC = () => {
                             )}
                             {item.result.removedBackground && (
                               <span className="font-sans font-bold text-zinc-700 bg-zinc-100 border border-zinc-200 px-1.5 py-0.5 rounded">
-                                Sem fundo
+                                {item.result.usedAiEngine
+                                  ? 'Recorte IA'
+                                  : 'Sem fundo'}
                               </span>
                             )}
                           </>
@@ -1468,7 +1705,9 @@ export const AdminImageConverter: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void handleConvertSingle(item.id)}
-                          disabled={item.status === 'converting' || isBatchProcessing}
+                          disabled={
+                            item.status === 'converting' || isBatchProcessing
+                          }
                           className="h-9 px-3 rounded-lg border border-zinc-300 bg-white hover:border-zinc-950 text-zinc-900 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
@@ -1508,26 +1747,26 @@ export const AdminImageConverter: React.FC = () => {
             <div className="bg-white rounded-2xl border border-zinc-200 p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1">
                 <div className="text-xs font-extrabold text-zinc-950">
-                  1. Escolha o tamanho ideal
+                  1. Recorte IA de Precisão
                 </div>
                 <p className="text-[11px] text-zinc-500 leading-relaxed">
-                  Use 800×800 ou 1000×1000 para fotos quadradas de produtos, ou digite qualquer medida personalizada.
+                  Separa frascos, rótulos e embalagens mesmo em fotos com cozinha, plantas ou cenários complexos no fundo.
                 </p>
               </div>
               <div className="space-y-1">
                 <div className="text-xs font-extrabold text-zinc-950">
-                  2. Marque "Deixar sem fundo"
+                  2. Tamanho Sob Medida
                 </div>
                 <p className="text-[11px] text-zinc-500 leading-relaxed">
-                  Recorte automático pelas bordas para fotos em fundo branco ou liso, preservando os rótulos do produto.
+                  Escolha 800×800, 1000×1000 ou digite qualquer medida com enquadramento automático e nitidez preservada.
                 </p>
               </div>
               <div className="space-y-1">
                 <div className="text-xs font-extrabold text-zinc-950">
-                  3. Baixe em WebP ou ZIP
+                  3. WebP Leve ou Pacote ZIP
                 </div>
                 <p className="text-[11px] text-zinc-500 leading-relaxed">
-                  Imagens leves abrem rápido no celular dos clientes e deixam a vitrine Limper MT mais profissional.
+                  Exporte com fundo transparente ou branco estúdio, inspecione o antes e depois e baixe tudo em um clique.
                 </p>
               </div>
             </div>
@@ -1714,7 +1953,7 @@ export const AdminImageConverter: React.FC = () => {
             <div className="px-5 py-3.5 bg-[#FAFAFA] border-t border-zinc-200 flex items-center justify-between gap-3">
               <div className="text-[11px] text-zinc-500">
                 {inspectedItem.result?.removedBackground
-                  ? 'Alterne o fundo de teste acima (Branco / Escuro / Transparente) para conferir o recorte.'
+                  ? 'Alterne o fundo de teste acima (Branco / Escuro / Transparente) para conferir a precisão do recorte.'
                   : 'Pronta para cadastrar nos produtos ou banners da loja.'}
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1732,7 +1971,8 @@ export const AdminImageConverter: React.FC = () => {
                     className="h-9 px-4 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-[#FFBE00] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    Baixar {inspectedItem.result.fileName.split('.').pop()?.toUpperCase()}
+                    Baixar{' '}
+                    {inspectedItem.result.fileName.split('.').pop()?.toUpperCase()}
                   </button>
                 )}
               </div>
