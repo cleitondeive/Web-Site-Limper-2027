@@ -26,7 +26,8 @@ export interface ImageConverterSettings {
   bgTolerance: number; // 8..75 (used in studio_solid mode)
   bgFeather: boolean; // smooth edges & halo cleanup
   autoCenterCutout: boolean;
-  paddingPercent: number; // 0..16
+  subjectScalePercent: number; // 65..120 (100 = tamanho original da foto)
+  paddingPercent: number; // 0..24
   opaqueFillColor: string;
 }
 
@@ -106,7 +107,8 @@ export const DEFAULT_IMAGE_CONVERTER_SETTINGS: ImageConverterSettings = {
   bgTolerance: 24,
   bgFeather: true,
   autoCenterCutout: false,
-  paddingPercent: 10,
+  subjectScalePercent: 100,
+  paddingPercent: 0,
   opaqueFillColor: '#FFFFFF',
 };
 
@@ -467,15 +469,17 @@ function refineAiCutoutCanvas(canvas: HTMLCanvasElement): void {
 
 /**
  * Final-resolution studio edge matting pass (applied to the transparent cutout layer at target px):
- * 1) Separable 5-tap Gaussian alpha smoothing strictly on the silhouette boundary band -> zero pixel stair-steps
- * 2) Foreground color-bleed defringe -> replaces background tint trapped in semi-transparent border pixels
- *    with true nearby foreground colors (Photoshop Defringe technique)
+ * 1) 3x3 Median filter on the silhouette band -> vaporizes single-pixel & JPEG stair-step jaggies
+ * 2) Separable 5-tap Gaussian alpha smoothing + gentle smoothstep micro-contraction -> trims residual halo
+ * 3) Final 3-tap sub-pixel anti-aliasing polish -> velvety continuous curves with zero pixelation
+ * 4) Deep-interior core foreground color decontamination -> samples strictly from >=2px interior pixels
+ *    (never sampling white halo rims!) so semi-transparent borders carry 100% pure product color
  */
 function polishFinalCutoutLayer(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const { width, height } = canvas;
-  if (width < 8 || height < 8) return;
+  if (width < 10 || height < 10) return;
 
   const imageData = ctx.getImageData(0, 0, width, height);
   const data = imageData.data;
@@ -487,7 +491,7 @@ function polishFinalCutoutLayer(canvas: HTMLCanvasElement): void {
     origAlpha[p] = data[p * 4 + 3];
   }
 
-  // Identify boundary band (pixels within 2px of an alpha transition between transparent and opaque)
+  // Identify 3px silhouette boundary band (pixels near any transparent/opaque transition)
   const isEdgeBand = new Uint8Array(total);
   for (let y = 2; y < height - 2; y++) {
     const row = y * width;
@@ -500,35 +504,125 @@ function polishFinalCutoutLayer(canvas: HTMLCanvasElement): void {
         isEdgeBand[p + 1] = 1;
         isEdgeBand[p - width] = 1;
         isEdgeBand[p + width] = 1;
+        isEdgeBand[p - width - 1] = 1;
+        isEdgeBand[p - width + 1] = 1;
+        isEdgeBand[p + width - 1] = 1;
+        isEdgeBand[p + width + 1] = 1;
       } else if (a === 255) {
         if (
-          origAlpha[p - 1] < 240 ||
-          origAlpha[p + 1] < 240 ||
-          origAlpha[p - width] < 240 ||
-          origAlpha[p + width] < 240
+          origAlpha[p - 1] < 245 ||
+          origAlpha[p + 1] < 245 ||
+          origAlpha[p - width] < 245 ||
+          origAlpha[p + width] < 245
         ) {
           isEdgeBand[p] = 1;
+          isEdgeBand[p - 1] = 1;
+          isEdgeBand[p + 1] = 1;
+          isEdgeBand[p - width] = 1;
+          isEdgeBand[p + width] = 1;
         }
       }
     }
   }
 
-  // 1. Separable 5-tap Gaussian blur [1, 4, 6, 4, 1] / 16 strictly on alpha along the silhouette band
+  // 1. 3x3 Median filter strictly along the silhouette band (eliminates jagged stair-steps & JPEG notches)
+  const medianAlpha = new Float32Array(total);
+  const win = new Uint8Array(9);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const p = row + x;
+      if (!isEdgeBand[p] || x < 1 || x >= width - 1 || y < 1 || y >= height - 1) {
+        medianAlpha[p] = origAlpha[p];
+        continue;
+      }
+      win[0] = origAlpha[p - width - 1];
+      win[1] = origAlpha[p - width];
+      win[2] = origAlpha[p - width + 1];
+      win[3] = origAlpha[p - 1];
+      win[4] = origAlpha[p];
+      win[5] = origAlpha[p + 1];
+      win[6] = origAlpha[p + width - 1];
+      win[7] = origAlpha[p + width];
+      win[8] = origAlpha[p + width + 1];
+      // Fast inline insertion sort for 9 elements
+      for (let i = 1; i < 9; i++) {
+        const key = win[i];
+        let j = i - 1;
+        while (j >= 0 && win[j] > key) {
+          win[j + 1] = win[j];
+          j--;
+        }
+        win[j + 1] = key;
+      }
+      medianAlpha[p] = win[4] * 0.72 + origAlpha[p] * 0.28;
+    }
+  }
+
+  // 2. Separable 5-tap Gaussian blur [1, 4, 6, 4, 1] / 16 strictly on alpha along the silhouette band
   const horizAlpha = new Float32Array(total);
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const p = row + x;
       if (!isEdgeBand[p] || x < 2 || x >= width - 2) {
-        horizAlpha[p] = origAlpha[p];
+        horizAlpha[p] = medianAlpha[p];
       } else {
         horizAlpha[p] =
-          (origAlpha[p - 2] +
-            4 * origAlpha[p - 1] +
-            6 * origAlpha[p] +
-            4 * origAlpha[p + 1] +
-            origAlpha[p + 2]) /
+          (medianAlpha[p - 2] +
+            4 * medianAlpha[p - 1] +
+            6 * medianAlpha[p] +
+            4 * medianAlpha[p + 1] +
+            medianAlpha[p + 2]) /
           16;
+      }
+    }
+  }
+
+  const contractedAlpha = new Float32Array(total);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const p = row + x;
+      if (!isEdgeBand[p] || y < 2 || y >= height - 2) {
+        contractedAlpha[p] = origAlpha[p];
+      } else {
+        const blurred =
+          (horizAlpha[p - 2 * width] +
+            4 * horizAlpha[p - width] +
+            6 * horizAlpha[p] +
+            4 * horizAlpha[p + width] +
+            horizAlpha[p + 2 * width]) /
+          16;
+        // Gentle sub-pixel smoothstep micro-contraction (trims ~0.4px outer white halo while keeping smooth edges)
+        const norm = blurred / 255;
+        const lo = 0.2;
+        const hi = 0.88;
+        if (norm <= lo) {
+          contractedAlpha[p] = 0;
+        } else if (norm >= hi) {
+          contractedAlpha[p] = 255;
+        } else {
+          const t = (norm - lo) / (hi - lo);
+          const s = t * t * (3 - 2 * t);
+          contractedAlpha[p] = s * 255;
+        }
+      }
+    }
+  }
+
+  // 3. Final lightweight 3-tap separable AA polish [1, 3, 1] / 5 on transition contour for silky curves
+  const aaHoriz = new Float32Array(total);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const p = row + x;
+      if (!isEdgeBand[p] || x < 1 || x >= width - 1) {
+        aaHoriz[p] = contractedAlpha[p];
+      } else {
+        aaHoriz[p] =
+          (contractedAlpha[p - 1] + 3 * contractedAlpha[p] + contractedAlpha[p + 1]) /
+          5;
       }
     }
   }
@@ -538,56 +632,72 @@ function polishFinalCutoutLayer(canvas: HTMLCanvasElement): void {
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const p = row + x;
-      if (!isEdgeBand[p] || y < 2 || y >= height - 2) {
-        smoothAlpha[p] = origAlpha[p];
+      if (!isEdgeBand[p] || y < 1 || y >= height - 1) {
+        smoothAlpha[p] = Math.round(contractedAlpha[p]);
       } else {
-        const blurred =
-          (horizAlpha[p - 2 * width] +
-            4 * horizAlpha[p - width] +
-            6 * horizAlpha[p] +
-            4 * horizAlpha[p + width] +
-            horizAlpha[p + 2 * width]) /
-          16;
-        // Gentle sub-pixel anti-aliasing remap: trims outer micro-fuzz while keeping curves silky
-        const norm = blurred / 255;
-        const lo = 0.08;
-        const hi = 0.94;
-        if (norm <= lo) {
-          smoothAlpha[p] = 0;
-        } else if (norm >= hi) {
-          smoothAlpha[p] = 255;
-        } else {
-          const t = (norm - lo) / (hi - lo);
-          smoothAlpha[p] = Math.round(t * 255);
-        }
+        const val =
+          (aaHoriz[p - width] + 3 * aaHoriz[p] + aaHoriz[p + width]) / 5;
+        smoothAlpha[p] = val <= 4 ? 0 : val >= 252 ? 255 : Math.round(val);
       }
     }
   }
 
-  // 2. Foreground color-bleed defringe for semi-transparent edge pixels
-  // Replaces residual background tint on border pixels with nearby solidly opaque foreground color
-  const srcCopy = new Uint8ClampedArray(data);
-  for (let y = 3; y < height - 3; y++) {
+  // 4. Deep-interior foreground core mask (strictly >=2px inside solid silhouette so we NEVER sample white halo rims)
+  const isDeepCore = new Uint8Array(total);
+  for (let y = 2; y < height - 2; y++) {
     const row = y * width;
-    for (let x = 3; x < width - 3; x++) {
+    for (let x = 2; x < width - 2; x++) {
+      const p = row + x;
+      if (
+        smoothAlpha[p] >= 250 &&
+        origAlpha[p - 2] >= 240 &&
+        origAlpha[p + 2] >= 240 &&
+        origAlpha[p - 2 * width] >= 240 &&
+        origAlpha[p + 2 * width] >= 240 &&
+        origAlpha[p - width - 1] >= 240 &&
+        origAlpha[p - width + 1] >= 240 &&
+        origAlpha[p + width - 1] >= 240 &&
+        origAlpha[p + width + 1] >= 240
+      ) {
+        isDeepCore[p] = 1;
+      }
+    }
+  }
+
+  // 5. Foreground color-bleed decontamination (Photoshop Decontaminate Colors)
+  // Replaces residual white/background tint on semi-transparent border pixels & outermost 1px rim
+  // with pure interior product color
+  const srcCopy = new Uint8ClampedArray(data);
+  for (let y = 4; y < height - 4; y++) {
+    const row = y * width;
+    for (let x = 4; x < width - 4; x++) {
       const p = row + x;
       const newA = smoothAlpha[p];
       data[p * 4 + 3] = newA;
 
-      if (newA > 0 && newA < 238) {
+      if (newA === 0) continue;
+
+      const isOuterSolidRim =
+        newA >= 252 &&
+        (smoothAlpha[p - 1] < 215 ||
+          smoothAlpha[p + 1] < 215 ||
+          smoothAlpha[p - width] < 215 ||
+          smoothAlpha[p + width] < 215);
+
+      if (newA < 252 || isOuterSolidRim) {
         let sumR = 0;
         let sumG = 0;
         let sumB = 0;
         let sumW = 0;
 
-        for (let dy = -3; dy <= 3; dy++) {
+        // First prefer strictly deep-interior core pixels (radius 4px)
+        for (let dy = -4; dy <= 4; dy++) {
           const nRow = (y + dy) * width;
-          for (let dx = -3; dx <= 3; dx++) {
+          for (let dx = -4; dx <= 4; dx++) {
             const np = nRow + (x + dx);
-            const na = origAlpha[np];
-            if (na >= 230) {
+            if (isDeepCore[np]) {
               const distSq = dx * dx + dy * dy;
-              const w = na / (1 + distSq);
+              const w = 1 / (0.8 + distSq);
               const ni = np * 4;
               sumR += srcCopy[ni] * w;
               sumG += srcCopy[ni + 1] * w;
@@ -597,16 +707,47 @@ function polishFinalCutoutLayer(canvas: HTMLCanvasElement): void {
           }
         }
 
+        // Fallback for ultra-thin features (< 4px wide like thin fibers/stems)
+        if (sumW === 0) {
+          for (let dy = -3; dy <= 3; dy++) {
+            const nRow = (y + dy) * width;
+            for (let dx = -3; dx <= 3; dx++) {
+              const np = nRow + (x + dx);
+              if (smoothAlpha[np] >= 242) {
+                const distSq = dx * dx + dy * dy;
+                const w = 1 / (1 + distSq);
+                const ni = np * 4;
+                sumR += srcCopy[ni] * w;
+                sumG += srcCopy[ni + 1] * w;
+                sumB += srcCopy[ni + 2] * w;
+                sumW += w;
+              }
+            }
+          }
+        }
+
         if (sumW > 0) {
-          const blend = 1 - newA / 238; // stronger defringe closer to outer transparent rim
           const i = p * 4;
           const fgR = sumR / sumW;
           const fgG = sumG / sumW;
           const fgB = sumB / sumW;
+          const blend = isOuterSolidRim
+            ? 0.42
+            : Math.min(1, (1 - newA / 252) * 1.25 + 0.28);
           data[i] = Math.round(srcCopy[i] * (1 - blend) + fgR * blend);
           data[i + 1] = Math.round(srcCopy[i + 1] * (1 - blend) + fgG * blend);
           data[i + 2] = Math.round(srcCopy[i + 2] * (1 - blend) + fgB * blend);
         }
+      }
+    }
+  }
+
+  // Ensure border 4px margin also receives updated smooth alpha
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      if (y < 4 || y >= height - 4 || x < 4 || x >= width - 4) {
+        data[(row + x) * 4 + 3] = smoothAlpha[row + x];
       }
     }
   }
@@ -694,6 +835,44 @@ function sampleDominantBorderColor(
   }
 
   if (best.count === 0) {
+    // Fallback for padded PNG/WebP images whose outer canvas margin is already transparent:
+    // scan the opaque bounding box perimeter to detect an inner solid background (e.g. white box)
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < height; y += 2) {
+      const row = y * width;
+      for (let x = 0; x < width; x += 2) {
+        if (data[(row + x) * 4 + 3] >= 20) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX > minX + 4 && maxY > minY + 4) {
+      const innerStepX = Math.max(1, Math.floor((maxX - minX) / 60));
+      const innerStepY = Math.max(1, Math.floor((maxY - minY) / 60));
+      for (let x = minX; x <= maxX; x += innerStepX) {
+        samplePixel(x, minY, 1);
+        samplePixel(x, maxY, 1);
+      }
+      for (let y = minY; y <= maxY; y += innerStepY) {
+        samplePixel(minX, y, 1);
+        samplePixel(maxX, y, 1);
+      }
+      for (const bucket of buckets.values()) {
+        if (bucket.count > best.count) {
+          best = bucket;
+        }
+      }
+    }
+  }
+
+  if (best.count === 0) {
     return { r: 255, g: 255, b: 255, opaqueBorderRatio: 0 };
   }
 
@@ -706,19 +885,45 @@ function sampleDominantBorderColor(
 }
 
 /**
- * Computes a Sobel gradient magnitude map so solid-background flood-fill
- * respects crisp object boundaries (preventing leaks into light-colored bottles).
+ * Computes a JPEG-denoised Sobel gradient magnitude map so solid-background flood-fill
+ * respects true crisp object boundaries without stopping on 8x8 JPEG mosquito artifacts
+ * or transparent-margin-to-background borders.
  */
 function computeEdgeGradientMap(
   data: Uint8ClampedArray,
   width: number,
-  height: number
+  height: number,
+  bgLum: number
 ): Uint8Array {
   const total = width * height;
-  const lum = new Uint8Array(total);
+  const rawLum = new Uint8Array(total);
   for (let p = 0; p < total; p++) {
     const i = p * 4;
-    lum[p] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+    rawLum[p] =
+      data[i + 3] < 20
+        ? bgLum
+        : (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+  }
+
+  // 3x3 Gaussian pre-denoise suppresses 8x8 JPEG block ringing in flat studio backgrounds
+  // Initialize from rawLum so the 1px outer image border keeps true luminance (no false Sobel wall)
+  const lum = new Uint8Array(rawLum);
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const p = row + x;
+      lum[p] =
+        (rawLum[p - width - 1] +
+          2 * rawLum[p - width] +
+          rawLum[p - width + 1] +
+          2 * rawLum[p - 1] +
+          4 * rawLum[p] +
+          2 * rawLum[p + 1] +
+          rawLum[p + width - 1] +
+          2 * rawLum[p + width] +
+          rawLum[p + width + 1]) >>
+        4;
+    }
   }
 
   const grad = new Uint8Array(total);
@@ -764,15 +969,16 @@ function removeSolidBackgroundFromCanvas(
   const totalPixels = width * height;
 
   const sampled = sampleDominantBorderColor(data, width, height);
-  if (sampled.opaqueBorderRatio < 0.08) {
+  if (sampled.opaqueBorderRatio === 0 && mode !== 'white') {
     return { detectedHex: null };
   }
 
   const bgR = mode === 'white' ? 255 : sampled.r;
   const bgG = mode === 'white' ? 255 : sampled.g;
   const bgB = mode === 'white' ? 255 : sampled.b;
+  const bgLum = (bgR * 77 + bgG * 150 + bgB * 29) >> 8;
 
-  const gradMap = computeEdgeGradientMap(data, width, height);
+  const gradMap = computeEdgeGradientMap(data, width, height, bgLum);
 
   const primaryThreshold = Math.max(8, Math.min(95, tolerance * 1.15));
   const softOuterThreshold = primaryThreshold + (feather ? 20 : 6);
@@ -824,9 +1030,10 @@ function removeSolidBackgroundFromCanvas(
     const cx = curr % width;
     const cy = (curr - cx) / width;
     const ci = curr * 4;
-    const cr = data[ci];
-    const cg = data[ci + 1];
-    const cb = data[ci + 2];
+    const isCurrTransparent = data[ci + 3] < 18;
+    const cr = isCurrTransparent ? bgR : data[ci];
+    const cg = isCurrTransparent ? bgG : data[ci + 1];
+    const cb = isCurrTransparent ? bgB : data[ci + 2];
 
     const checkNeighbor = (nx: number, ny: number) => {
       const nIdx = ny * width + nx;
@@ -878,7 +1085,9 @@ function removeSolidBackgroundFromCanvas(
   }
 
   if (feather) {
-    const boundaryPixels: number[] = [];
+    // 2-ring soft transition cleanup around the silhouette to dissolve white JPEG compression halos
+    const softSpan = Math.max(12, softOuterThreshold + 10 - primaryThreshold * 0.55);
+    const ring1 = new Uint8Array(totalPixels);
     for (let y = 1; y < height - 1; y++) {
       const rowOffset = y * width;
       for (let x = 1; x < width - 1; x++) {
@@ -890,25 +1099,38 @@ function removeSolidBackgroundFromCanvas(
           state[p - width] === 1 ||
           state[p + width] === 1
         ) {
-          boundaryPixels.push(p);
+          ring1[p] = 1;
         }
       }
     }
 
-    const span = Math.max(8, softOuterThreshold - primaryThreshold * 0.65);
-    for (let k = 0; k < boundaryPixels.length; k++) {
-      const p = boundaryPixels[k];
-      const i = p * 4;
-      const a = data[i + 3];
-      if (a === 0) continue;
-      const dist = colorDistance(data[i], data[i + 1], data[i + 2], bgR, bgG, bgB);
-      if (dist < softOuterThreshold) {
-        const factor = Math.max(
-          0,
-          Math.min(1, (dist - primaryThreshold * 0.65) / span)
-        );
-        const smoothAlpha = factor * factor * (3 - 2 * factor);
-        data[i + 3] = Math.round(a * smoothAlpha);
+    for (let y = 1; y < height - 1; y++) {
+      const rowOffset = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const p = rowOffset + x;
+        if (state[p] === 1) continue;
+        const isRing1 = ring1[p] === 1;
+        const isRing2 =
+          !isRing1 &&
+          (ring1[p - 1] === 1 ||
+            ring1[p + 1] === 1 ||
+            ring1[p - width] === 1 ||
+            ring1[p + width] === 1);
+        if (!isRing1 && !isRing2) continue;
+
+        const i = p * 4;
+        const a = data[i + 3];
+        if (a === 0) continue;
+        const dist = colorDistance(data[i], data[i + 1], data[i + 2], bgR, bgG, bgB);
+        const outerLimit = isRing1 ? softOuterThreshold + 10 : softOuterThreshold;
+        if (dist < outerLimit) {
+          const factor = Math.max(
+            0,
+            Math.min(1, (dist - primaryThreshold * 0.55) / softSpan)
+          );
+          const smoothAlpha = factor * factor * (3 - 2 * factor);
+          data[i + 3] = Math.round(a * (isRing1 ? smoothAlpha : Math.max(smoothAlpha, 0.35)));
+        }
       }
     }
   }
@@ -1028,32 +1250,74 @@ function drawCrispScaled(
 }
 
 /**
- * Applies a delicate studio Unsharp Mask exclusively on opaque interior pixels
- * so product typography and packaging details stay crisp without creating edge halos.
+ * Smooth progressive upscale for small source photos so both AI and Studio Solid
+ * segmentation run on a clean high-resolution grid with zero magnified pixel blocks.
  */
-function applyGentleSharpen(canvas: HTMLCanvasElement, amount = 0.24): void {
+function drawSmoothUpscaled(
+  source: CanvasImageSource,
+  origW: number,
+  origH: number,
+  targetW: number,
+  targetH: number
+): HTMLCanvasElement {
+  let currCanvas = document.createElement('canvas');
+  currCanvas.width = origW;
+  currCanvas.height = origH;
+  const initCtx = currCanvas.getContext('2d', { willReadFrequently: true });
+  if (!initCtx) return currCanvas;
+  initCtx.imageSmoothingEnabled = true;
+  initCtx.imageSmoothingQuality = 'high';
+  initCtx.drawImage(source, 0, 0, origW, origH);
+
+  // Step up gradually (max 1.55x per pass) when enlarging small thumbnails for smoother curves
+  while (currCanvas.width < targetW || currCanvas.height < targetH) {
+    const nextW = Math.min(targetW, Math.max(currCanvas.width + 1, Math.round(currCanvas.width * 1.55)));
+    const nextH = Math.min(targetH, Math.max(currCanvas.height + 1, Math.round(currCanvas.height * 1.55)));
+    const nextCanvas = document.createElement('canvas');
+    nextCanvas.width = nextW;
+    nextCanvas.height = nextH;
+    const nextCtx = nextCanvas.getContext('2d', { willReadFrequently: true });
+    if (!nextCtx) break;
+    nextCtx.imageSmoothingEnabled = true;
+    nextCtx.imageSmoothingQuality = 'high';
+    nextCtx.drawImage(currCanvas, 0, 0, currCanvas.width, currCanvas.height, 0, 0, nextW, nextH);
+    currCanvas = nextCanvas;
+  }
+
+  return currCanvas;
+}
+
+/**
+ * Applies a delicate studio Unsharp Mask exclusively on deep interior opaque pixels
+ * (>= 2px away from any transparent border) so typography stays crisp without haloing edges.
+ */
+function applyGentleSharpen(canvas: HTMLCanvasElement, amount = 0.2): void {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const { width, height } = canvas;
-  if (width < 4 || height < 4) return;
+  if (width < 6 || height < 6) return;
 
   const imgData = ctx.getImageData(0, 0, width, height);
   const src = new Uint8ClampedArray(imgData.data);
   const dst = imgData.data;
 
-  for (let y = 1; y < height - 1; y++) {
+  for (let y = 2; y < height - 2; y++) {
     const row = y * width;
-    for (let x = 1; x < width - 1; x++) {
+    for (let x = 2; x < width - 2; x++) {
       const p = row + x;
       const i = p * 4;
 
-      // Only sharpen solidly opaque pixels surrounded by opaque neighbors (avoids transparent edge halo)
+      // Require a 2px opaque buffer around the pixel so silhouette borders are never sharpened
       if (
-        src[i + 3] < 240 ||
-        src[(p - 1) * 4 + 3] < 240 ||
-        src[(p + 1) * 4 + 3] < 240 ||
-        src[(p - width) * 4 + 3] < 240 ||
-        src[(p + width) * 4 + 3] < 240
+        src[i + 3] < 248 ||
+        src[(p - 1) * 4 + 3] < 248 ||
+        src[(p + 1) * 4 + 3] < 248 ||
+        src[(p - width) * 4 + 3] < 248 ||
+        src[(p + width) * 4 + 3] < 248 ||
+        src[(p - 2) * 4 + 3] < 240 ||
+        src[(p + 2) * 4 + 3] < 240 ||
+        src[(p - 2 * width) * 4 + 3] < 240 ||
+        src[(p + 2 * width) * 4 + 3] < 240
       ) {
         continue;
       }
@@ -1112,42 +1376,46 @@ export async function convertImageFile(
   const safeTargetW = Math.max(32, Math.min(4096, Math.round(settings.width || 800)));
   const safeTargetH = Math.max(32, Math.min(4096, Math.round(settings.height || 800)));
 
-  // Keep generous working resolution for high-precision edges.
-  // For smaller source photos using AI segmentation, lift to native matte resolution (up to 1024px)
-  // BEFORE ISNet runs so the neural mask stays velvety smooth instead of upscaling a coarse low-res mask.
+  // Keep high working resolution for crisp, zero-pixelation edges in BOTH AI and Studio Solid modes.
+  // For small web thumbnails (e.g. 225x225 -> 800x800), smoothly pre-upscale BEFORE segmentation
+  // so masks are computed at full target density instead of stretching coarse low-res pixel blocks.
   const maxWorkDim = settings.removeBackground
     ? Math.max(1400, Math.min(2048, Math.max(safeTargetW, safeTargetH) * 1.5))
     : Math.max(origW, origH);
 
   let workW = origW;
   let workH = origH;
+  let needsPreUpscale = false;
+
   if (Math.max(workW, workH) > maxWorkDim) {
     const scale = maxWorkDim / Math.max(workW, workH);
     workW = Math.max(1, Math.round(workW * scale));
     workH = Math.max(1, Math.round(workH * scale));
-  } else if (
-    settings.removeBackground &&
-    settings.bgEngine === 'ai_precision' &&
-    settings.resizeMode !== 'original'
-  ) {
-    const desiredAiDim = Math.min(1024, Math.max(safeTargetW, safeTargetH));
-    if (Math.max(workW, workH) < desiredAiDim) {
-      const upScale = Math.min(2.2, desiredAiDim / Math.max(workW, workH));
+  } else if (settings.removeBackground && settings.resizeMode !== 'original') {
+    const desiredWorkDim = Math.min(1200, Math.max(safeTargetW, safeTargetH));
+    if (Math.max(workW, workH) < desiredWorkDim) {
+      const upScale = Math.min(4.0, desiredWorkDim / Math.max(workW, workH));
       workW = Math.max(1, Math.round(workW * upScale));
       workH = Math.max(1, Math.round(workH * upScale));
+      needsPreUpscale = true;
     }
   }
 
-  let workCanvas = document.createElement('canvas');
-  workCanvas.width = workW;
-  workCanvas.height = workH;
-  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
-  if (!workCtx) {
-    throw new Error('Contexto gráfico indisponível no navegador.');
+  let workCanvas: HTMLCanvasElement;
+  if (needsPreUpscale) {
+    workCanvas = drawSmoothUpscaled(image, origW, origH, workW, workH);
+  } else {
+    workCanvas = document.createElement('canvas');
+    workCanvas.width = workW;
+    workCanvas.height = workH;
+    const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+    if (!workCtx) {
+      throw new Error('Contexto gráfico indisponível no navegador.');
+    }
+    workCtx.imageSmoothingEnabled = true;
+    workCtx.imageSmoothingQuality = 'high';
+    workCtx.drawImage(image, 0, 0, workW, workH);
   }
-  workCtx.imageSmoothingEnabled = true;
-  workCtx.imageSmoothingQuality = 'high';
-  workCtx.drawImage(image, 0, 0, workW, workH);
 
   const effectiveRemoveBg = settings.removeBackground;
   let usedAiEngine = false;
@@ -1171,7 +1439,7 @@ export async function convertImageFile(
     } else {
       onProgress?.({
         stage: 'refining',
-        label: 'Removendo fundo liso pelas bordas...',
+        label: 'Removendo fundo liso com proteção de bordas...',
       });
       const bgResult = removeSolidBackgroundFromCanvas(
         workCanvas,
@@ -1183,42 +1451,18 @@ export async function convertImageFile(
     }
   }
 
-  // Optional gentle auto-centering: preserves natural framing by default;
-  // when enabled, adds safe breathing buffer and caps zoom boost so it never over-crops
+  // Exact framing & ZERO unintended zoom:
+  // By default (subjectScalePercent = 100, paddingPercent = 0, autoCenterCutout = false),
+  // removing the background preserves 100% identical framing and scale vs the original photo.
   let srcX = 0;
   let srcY = 0;
   let srcW = workW;
   let srcH = workH;
 
-  if (
-    effectiveRemoveBg &&
-    settings.autoCenterCutout &&
-    settings.resizeMode !== 'original'
-  ) {
-    const bbox = findOpaqueBoundingBox(workCanvas);
-    if (bbox && bbox.sw > 8 && bbox.sh > 8) {
-      // Expand tight bbox slightly so edges never feel cramped, and cap zoom boost to <= 1.25x
-      const padX = Math.round(bbox.sw * 0.04);
-      const padY = Math.round(bbox.sh * 0.04);
-      const bx = Math.max(0, bbox.sx - padX);
-      const by = Math.max(0, bbox.sy - padY);
-      const bw = Math.min(workW - bx, bbox.sw + padX * 2);
-      const bh = Math.min(workH - by, bbox.sh + padY * 2);
-
-      // Keep at least 78% of the original frame span so centering never causes excessive zoom
-      const minCropW = Math.round(workW * 0.78);
-      const minCropH = Math.round(workH * 0.78);
-      const finalCropW = Math.min(workW, Math.max(bw, minCropW));
-      const finalCropH = Math.min(workH, Math.max(bh, minCropH));
-      const centerX = bx + bw * 0.5;
-      const centerY = by + bh * 0.5;
-
-      srcX = Math.max(0, Math.min(workW - finalCropW, Math.round(centerX - finalCropW * 0.5)));
-      srcY = Math.max(0, Math.min(workH - finalCropH, Math.round(centerY - finalCropH * 0.5)));
-      srcW = finalCropW;
-      srcH = finalCropH;
-    }
-  }
+  const subjectBbox =
+    effectiveRemoveBg && settings.resizeMode !== 'original'
+      ? findOpaqueBoundingBox(workCanvas)
+      : null;
 
   // Compute output canvas dimensions and placement rectangle
   let outW = safeTargetW;
@@ -1254,17 +1498,57 @@ export async function convertImageFile(
     dstW = outW;
     dstH = outH;
   } else {
-    // 'contain' — exact W x H canvas with generous balanced breathing margin
+    // 'contain' — preserves exact original framing at 100% scale & 0% margin,
+    // with explicit user control over Scale (65%..120%), Margin (0%..24%), and pure zero-zoom centering.
     outW = safeTargetW;
     outH = safeTargetH;
     const padRatio = Math.max(0, Math.min(0.28, (settings.paddingPercent || 0) / 100));
     const usableW = outW * (1 - padRatio * 2);
     const usableH = outH * (1 - padRatio * 2);
-    const scale = Math.min(usableW / srcW, usableH / srcH);
-    dstW = Math.max(1, Math.round(srcW * scale));
-    dstH = Math.max(1, Math.round(srcH * scale));
+    const baseFitScale = Math.min(usableW / srcW, usableH / srcH);
+
+    const requestedScaleMult = Math.max(
+      0.5,
+      Math.min(1.35, (settings.subjectScalePercent || 100) / 100)
+    );
+    let finalScale = baseFitScale * requestedScaleMult;
+
+    // If user zooms in (>100%) on a cutout, prevent the opaque product itself from clipping outside the canvas
+    if (subjectBbox && subjectBbox.sw > 8 && subjectBbox.sh > 8 && requestedScaleMult > 1) {
+      const safeMarginRatio = Math.max(0.03, padRatio);
+      const maxSubjectW = outW * (1 - safeMarginRatio * 2);
+      const maxSubjectH = outH * (1 - safeMarginRatio * 2);
+      const maxAllowedScale = Math.min(
+        maxSubjectW / subjectBbox.sw,
+        maxSubjectH / subjectBbox.sh
+      );
+      finalScale = Math.min(finalScale, Math.max(baseFitScale, maxAllowedScale));
+    }
+
+    dstW = Math.max(1, Math.round(srcW * finalScale));
+    dstH = Math.max(1, Math.round(srcH * finalScale));
     dstX = Math.round((outW - dstW) * 0.5);
     dstY = Math.round((outH - dstH) * 0.5);
+
+    // Pure zero-zoom centering: shifts the subject's visual center to dead-center of the frame
+    // WITHOUT cropping or zooming in at all.
+    if (settings.autoCenterCutout && subjectBbox && subjectBbox.sw > 8 && subjectBbox.sh > 8) {
+      const subjectCenterInDstX = (subjectBbox.sx + subjectBbox.sw * 0.5) * finalScale;
+      const subjectCenterInDstY = (subjectBbox.sy + subjectBbox.sh * 0.5) * finalScale;
+      const desiredDstX = Math.round(outW * 0.5 - subjectCenterInDstX);
+      const desiredDstY = Math.round(outH * 0.5 - subjectCenterInDstY);
+
+      // Clamp shift so opaque product stays comfortably inside the canvas frame
+      const subjW = subjectBbox.sw * finalScale;
+      const subjH = subjectBbox.sh * finalScale;
+      const minX = Math.round(outW * 0.02 - subjectBbox.sx * finalScale);
+      const maxX = Math.round(outW * 0.98 - (subjectBbox.sx * finalScale + subjW));
+      const minY = Math.round(outH * 0.02 - subjectBbox.sy * finalScale);
+      const maxY = Math.round(outH * 0.98 - (subjectBbox.sy * finalScale + subjH));
+
+      dstX = minX <= maxX ? Math.max(minX, Math.min(maxX, desiredDstX)) : desiredDstX;
+      dstY = minY <= maxY ? Math.max(minY, Math.min(maxY, desiredDstY)) : desiredDstY;
+    }
   }
 
   onProgress?.({
@@ -1295,14 +1579,15 @@ export async function convertImageFile(
     dstH
   );
 
-  // Run Photoshop-grade Gaussian edge anti-aliasing + color-bleed defringe at final resolution
+  // Run Photoshop-grade median anti-jaggie + Gaussian AA + deep-core color decontamination at final resolution
   if (effectiveRemoveBg && settings.bgFeather) {
     polishFinalCutoutLayer(subjectLayer);
   }
 
-  // Apply delicate interior-only sharpening so packaging typography stays crisp without touching edges
-  if (settings.sharpen && (dstW < srcW || dstH < srcH || effectiveRemoveBg)) {
-    applyGentleSharpen(subjectLayer, 0.18);
+  // Apply delicate interior-only sharpening when not heavily upscaling (avoids amplifying JPEG blocks)
+  const isHeavilyUpscaled = dstW > origW * 1.15 || dstH > origH * 1.15;
+  if (settings.sharpen && !isHeavilyUpscaled && (dstW <= origW || dstH <= origH || effectiveRemoveBg)) {
+    applyGentleSharpen(subjectLayer, 0.16);
   }
 
   const outCanvas = document.createElement('canvas');

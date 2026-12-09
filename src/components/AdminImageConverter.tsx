@@ -19,6 +19,8 @@ import {
   Trash2,
   Unlink,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   AiModelQuality,
@@ -100,6 +102,7 @@ export const AdminImageConverter: React.FC = () => {
   const [inspectorView, setInspectorView] = useState<
     'split' | 'converted' | 'original'
   >('split');
+  const [inspectorZoom, setInspectorZoom] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const itemsRef = useRef<QueueImageItem[]>([]);
@@ -668,7 +671,7 @@ export const AdminImageConverter: React.FC = () => {
             <h2 className="font-display text-lg sm:text-xl font-extrabold text-zinc-950 tracking-tight">
               Conversor de Imagens
             </h2>
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 border border-zinc-200">
+            <span className="text-[11px] font-mono font-semibold text-zinc-500">
               WebP · Recorte IA · Lote
             </span>
           </div>
@@ -1019,32 +1022,77 @@ export const AdminImageConverter: React.FC = () => {
                 </div>
 
                 {settings.resizeMode === 'contain' && (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-zinc-500">
-                        Margem ao redor do produto
-                      </span>
-                      <span className="font-mono font-bold text-zinc-800 tabular-nums">
-                        {settings.paddingPercent}%
-                      </span>
+                  <div className="space-y-3 pt-1">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-zinc-500">
+                          Escala do produto
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {settings.subjectScalePercent !== 100 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSettings((prev) => ({
+                                  ...prev,
+                                  subjectScalePercent: 100,
+                                }))
+                              }
+                              className="text-[10px] font-bold text-zinc-500 hover:text-zinc-950 underline cursor-pointer"
+                            >
+                              Original
+                            </button>
+                          )}
+                          <span className="font-mono font-bold text-zinc-900 tabular-nums">
+                            {settings.subjectScalePercent}%
+                          </span>
+                        </div>
+                      </div>
+                      <input
+                        id="converter-scale-slider"
+                        type="range"
+                        min={65}
+                        max={120}
+                        step={5}
+                        value={settings.subjectScalePercent}
+                        onChange={(e) =>
+                          setSettings((prev) => ({
+                            ...prev,
+                            subjectScalePercent: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-zinc-950 cursor-pointer"
+                      />
+                      <p className="text-[11px] text-zinc-400">
+                        Em 100% mantém exatamente o enquadramento original da foto, sem cortar nem dar zoom automático.
+                      </p>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={24}
-                      step={1}
-                      value={settings.paddingPercent}
-                      onChange={(e) =>
-                        setSettings((prev) => ({
-                          ...prev,
-                          paddingPercent: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-zinc-950 cursor-pointer"
-                    />
-                    <p className="text-[11px] text-zinc-400">
-                      Controla o espaço livre nas laterais para a foto não ficar apertada nem com zoom exagerado.
-                    </p>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-bold text-zinc-500">
+                          Margem extra nas laterais
+                        </span>
+                        <span className="font-mono font-bold text-zinc-800 tabular-nums">
+                          {settings.paddingPercent}%
+                        </span>
+                      </div>
+                      <input
+                        id="converter-padding-slider"
+                        type="range"
+                        min={0}
+                        max={24}
+                        step={1}
+                        value={settings.paddingPercent}
+                        onChange={(e) =>
+                          setSettings((prev) => ({
+                            ...prev,
+                            paddingPercent: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-zinc-950 cursor-pointer"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1309,7 +1357,7 @@ export const AdminImageConverter: React.FC = () => {
                       }
                       className="h-3.5 w-3.5 rounded accent-zinc-950 cursor-pointer"
                     />
-                    Centralizar recorte com aproximação suave
+                    Centralizar produto no quadro (sem dar zoom)
                   </label>
                 </div>
               </div>
@@ -1845,9 +1893,25 @@ export const AdminImageConverter: React.FC = () => {
                 </span>
               )}
 
-              <div className="flex items-center gap-1.5 text-[11px]">
-                <span className="text-zinc-500 font-semibold mr-1">
-                  Fundo de teste:
+              <div className="flex items-center gap-1.5 text-[11px] flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setInspectorZoom((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-md font-bold border inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                    inspectorZoom
+                      ? 'border-zinc-950 bg-zinc-950 text-[#FFBE00]'
+                      : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
+                  }`}
+                >
+                  {inspectorZoom ? (
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  ) : (
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  )}
+                  {inspectorZoom ? 'Zoom 1×' : 'Zoom 2× Bordas'}
+                </button>
+                <span className="text-zinc-500 font-semibold ml-1 mr-0.5">
+                  Fundo:
                 </span>
                 {(
                   [
@@ -1860,7 +1924,7 @@ export const AdminImageConverter: React.FC = () => {
                     key={bg.id}
                     type="button"
                     onClick={() => setInspectorBackdrop(bg.id)}
-                    className={`px-2.5 py-1 rounded-md font-bold border cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md font-bold border whitespace-nowrap shrink-0 cursor-pointer ${
                       inspectorBackdrop === bg.id
                         ? 'border-zinc-950 bg-zinc-950 text-[#FFBE00]'
                         : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
@@ -1895,7 +1959,9 @@ export const AdminImageConverter: React.FC = () => {
                       <img
                         src={inspectedItem.originalPreviewUrl}
                         alt="Imagem original"
-                        className="max-w-full max-h-full object-contain"
+                        className={`max-w-full max-h-full object-contain transition-transform duration-200 ${
+                          inspectorZoom ? 'scale-[2]' : 'scale-100'
+                        }`}
                       />
                     </div>
                   </div>
@@ -1924,7 +1990,9 @@ export const AdminImageConverter: React.FC = () => {
                       <img
                         src={inspectedItem.result.objectUrl}
                         alt="Imagem convertida"
-                        className="max-w-full max-h-full object-contain"
+                        className={`max-w-full max-h-full object-contain transition-transform duration-200 ${
+                          inspectorZoom ? 'scale-[2]' : 'scale-100'
+                        }`}
                       />
                     </div>
                   </div>
@@ -1946,7 +2014,9 @@ export const AdminImageConverter: React.FC = () => {
                         : inspectedItem.originalPreviewUrl
                     }
                     alt={inspectedItem.file.name}
-                    className="max-w-full max-h-[52vh] object-contain"
+                    className={`max-w-full max-h-[52vh] object-contain transition-transform duration-200 ${
+                      inspectorZoom ? 'scale-[2]' : 'scale-100'
+                    }`}
                   />
                 </div>
               )}
