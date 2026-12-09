@@ -418,6 +418,7 @@ async function startServer(): Promise<void> {
 
     app.get('*', (_req: Request, res: Response) => {
       if (fs.existsSync(indexHtmlPath)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(indexHtmlPath);
       } else {
         res.status(500).send('Build de produção (dist/index.html) não encontrado.');
