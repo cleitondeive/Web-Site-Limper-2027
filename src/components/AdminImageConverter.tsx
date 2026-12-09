@@ -1022,7 +1022,7 @@ export const AdminImageConverter: React.FC = () => {
                   <div className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-bold text-zinc-500">
-                        Margem de respiro
+                        Margem ao redor do produto
                       </span>
                       <span className="font-mono font-bold text-zinc-800 tabular-nums">
                         {settings.paddingPercent}%
@@ -1031,7 +1031,7 @@ export const AdminImageConverter: React.FC = () => {
                     <input
                       type="range"
                       min={0}
-                      max={14}
+                      max={24}
                       step={1}
                       value={settings.paddingPercent}
                       onChange={(e) =>
@@ -1042,6 +1042,9 @@ export const AdminImageConverter: React.FC = () => {
                       }
                       className="w-full accent-zinc-950 cursor-pointer"
                     />
+                    <p className="text-[11px] text-zinc-400">
+                      Controla o espaço livre nas laterais para a foto não ficar apertada nem com zoom exagerado.
+                    </p>
                   </div>
                 )}
               </div>
@@ -1292,7 +1295,7 @@ export const AdminImageConverter: React.FC = () => {
                       }
                       className="h-3.5 w-3.5 rounded accent-zinc-950 cursor-pointer"
                     />
-                    Refinar contornos e limpar resíduos
+                    Acabamento premium nas bordas (anti-serrilhado)
                   </label>
                   <label className="flex items-center gap-2 text-xs text-zinc-700 font-medium cursor-pointer">
                     <input
@@ -1306,7 +1309,7 @@ export const AdminImageConverter: React.FC = () => {
                       }
                       className="h-3.5 w-3.5 rounded accent-zinc-950 cursor-pointer"
                     />
-                    Enquadrar e centralizar produto automaticamente
+                    Centralizar recorte com aproximação suave
                   </label>
                 </div>
               </div>
