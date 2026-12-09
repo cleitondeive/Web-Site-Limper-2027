@@ -5576,6 +5576,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <option value="kg">kg</option>
                                   <option value="g">g</option>
                                   <option value="Unid">Unid</option>
+                                  <option value="Pct">Pct</option>
                                   <option value="Kit">Kit</option>
                                 </select>
                                 <ChevronDown className="w-3.5 h-3.5 text-zinc-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />

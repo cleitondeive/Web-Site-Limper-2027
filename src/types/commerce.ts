@@ -1,4 +1,4 @@
-export type UnitOfMeasure = 'L' | 'mL' | 'kg' | 'g' | 'Unid' | 'Kit';
+export type UnitOfMeasure = 'L' | 'mL' | 'kg' | 'g' | 'Unid' | 'Pct' | 'Kit';
 
 export type ProductStatus = 'active' | 'inactive' | 'out_of_stock';
 
